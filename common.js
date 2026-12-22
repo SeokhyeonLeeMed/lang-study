@@ -136,6 +136,7 @@
 
   // ---- 중국어 병음: 경성 단어는 사전에 넣는다 ----
   var ZH_CUSTOM = {
+    "一个": "yí ge", "两个": "liǎng ge", "三个": "sān ge", "几个": "jǐ ge", "还是": "hái shi", "谁": "shéi",
     "有点儿": "yǒu diǎnr", "点儿": "diǎnr", "裤子": "kù zi", "得先": "děi xiān", "怪不得": "guài bu de",
     "跑得": "pǎo de", "睡得": "shuì de", "吃得": "chī de", "游得": "yóu de", "弹得": "tán de", "做得": "zuò de", "唱得": "chàng de",
     "住得": "zhù de", "跳得": "tiào de", "写得": "xiě de", "学得": "xué de", "休息得": "xiū xi de", "进步得": "jìn bù de", "倒热水": "dào rè shuǐ", "学校": "xué xiào", "说得": "shuō de", "只想": "zhǐ xiǎng",
@@ -200,8 +201,35 @@
     return String(text || "").replace(RUBY_RE, "$1").replace(/[А-Яа-яЁё́-]+/g, function (w) { return /[А-Яа-яЁё]/.test(w) ? ruRomanWord(w) : w; });
   }
 
-  var API = { plain: plain, speech: speech, sayKey: sayKey, ruRomanWord: ruRomanWord, ruRomanText: ruRomanText,
-    zhPinyin: zhPinyin, zhPinyinWord: zhPinyinWord, zhInit: zhInit, RUBY_RE: RUBY_RE, ACUTE: ACUTE };
+  // 러시아어 동사 활용(data/ru/verbs.js의 conj 한 항목) → 읽어 줄 글. 화면(app.js viewVerbs·conjRow)과 음성 목록(audio_jobs.mjs)이 함께 쓴다.
+  // 현재·미래는 "я чита́ю", 과거는 "он чита́л"처럼 대명사를 붙인다. 명령형 вы 꼴이 현재 вы 꼴과 강세만 다르면(смотри́те/смо́трите)
+  // 음성 엔진이 강세 표시를 읽지 않아 구별되지 않으므로 소리를 달지 않는다(null).
+  var RU_P = ["я", "ты", "он", "мы", "вы", "они́"], RU_G = ["он", "она́", "оно́", "они́"];
+  function conjSays(e) {
+    function wp(a, P) { return a ? a.map(function (f, i) { return P[i] + " " + f; }) : null; }
+    var imp = e.imp ? e.imp.map(function (f, i) { return i === 1 && e.pres && f !== e.pres[4] && plain(f) === plain(e.pres[4]) ? null : f; }) : null;
+    return { w: e.w, pf: e.pf || null, pres: wp(e.pres, RU_P), fut: wp(e.fut, RU_P), past: wp(e.past, RU_G), imp: imp };
+  }
+
+  // 기초 과정(data/<lang>/basic.js)의 줄여 쓴 글 → 화면·음성·검사가 함께 쓰는 꼴. "글|뜻", 중국어 문장은 낱말 사이 띄어쓰기를 뗀다
+  function course(c) {
+    if (c.ready) return c.ready;
+    function s(x) { var p = x.split("|"), tok = (c.lang === "zh" ? p[0].replace(/([，。？！、])(?=[^ ])/g, "$1 ") : p[0]).split(" "); return { t: c.lang === "zh" ? tok.join("") : p[0], k: p[1], tok: tok }; }
+    function w(x) { var p = x.split("|"); return { w: p[0], m: p[1], n: p[2] || "" }; }
+    var r = { lang: c.lang, names: c.names || [], lessons: c.lessons.map(function (l) {
+      var cast = {}; Object.keys(l.d.cast).forEach(function (k) { var v = l.d.cast[k]; cast[k] = { name: v[0], ko: v[1], voice: v[2] }; });
+      return { no: l.no, t: l.t, c: l.c, goal: l.goal, read: !!l.read, extra: (l.extra || []).map(w), f: l.f || [], w: l.w.map(w),
+        letters: l.letters ? l.letters.map(function (x) { var p = x.split("|"); return { l: p[0], r: p[1], k: p[2] }; }) : null,
+        snd: l.snd ? { h: l.snd.h, ko: l.snd.ko, x: l.snd.x.map(function (x) { var p = x.split("|"); return { t: p[0], r: p[1], k: p[2] }; }) } : null,
+        g: l.g.map(function (g) { return { p: g.p, m: g.m, e: g.e, ex: g.ex.map(s) }; }), say: l.say.map(s), q: l.q.map(s),
+        d: { sc: l.d.sc, cast: cast, l: l.d.l.map(function (x) { var i = x.indexOf("|"), y = s(x.slice(i + 1)); y.s = x.slice(0, i); return y; }) } };
+    }) };
+    try { Object.defineProperty(c, "ready", { value: r, enumerable: false }); } catch (e) {}
+    return r;
+  }
+
+  var API = { course: course,  plain: plain, speech: speech, sayKey: sayKey, ruRomanWord: ruRomanWord, ruRomanText: ruRomanText,
+    zhPinyin: zhPinyin, zhPinyinWord: zhPinyinWord, zhInit: zhInit, RUBY_RE: RUBY_RE, ACUTE: ACUTE, conjSays: conjSays };
   G.FL = API;
   if (typeof module !== "undefined" && module.exports) module.exports = API;
 })(typeof window !== "undefined" ? window : globalThis);
