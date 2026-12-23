@@ -309,6 +309,9 @@
   function topControls() {
     var box = document.getElementById("topCtl");
     var h = "";
+    document.querySelectorAll(".langs").forEach(function (n) {   // 언어 탭: 넓은 화면은 막대 안, 휴대전화는 막대 아래 한 줄
+      n.innerHTML = LANGS.map(function (L) { return '<a href="#/' + L.id + '" data-l="' + L.id + '"' + (ROUTE.lang === L.id ? ' class="on" aria-current="true"' : "") + ">" + esc(L.ko) + "</a>"; }).join("");
+    });
     if (ROUTE.lang) {
       var L = LBY[ROUTE.lang];
       h += '<button type="button" class="chip" id="helperBtn" title="읽기 도움 바꾸기">' + esc(L.helper.label) + " " + esc(L.helper.modes[SET.helper[L.id]]) + "</button>";
