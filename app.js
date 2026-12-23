@@ -311,7 +311,7 @@
     var h = "";
     if (ROUTE.lang) {
       var L = LBY[ROUTE.lang];
-      h += '<button type="button" class="chip" id="helperBtn" title="읽기 도움 바꾸기">' + esc(L.helper.label) + " · " + esc(L.helper.modes[SET.helper[L.id]]) + "</button>";
+      h += '<button type="button" class="chip" id="helperBtn" title="읽기 도움 바꾸기">' + esc(L.helper.label) + " " + esc(L.helper.modes[SET.helper[L.id]]) + "</button>";
     }
     h += '<button type="button" class="chip" id="speedBtn" title="음성 빠르기">' + SET.speed + "×</button>";
     if (SY.cfg) h += '<span class="chip sync" id="syncChip" hidden></span>';
@@ -322,7 +322,7 @@
     var hb = document.getElementById("helperBtn");
     if (hb) hb.onclick = function () {
       var L = LBY[ROUTE.lang]; SET.helper[L.id] = (SET.helper[L.id] + 1) % L.helper.modes.length; saveSet();
-      holdView(function () { applyHelper(L.id); hb.textContent = L.helper.label + " · " + L.helper.modes[SET.helper[L.id]]; });
+      holdView(function () { applyHelper(L.id); hb.textContent = L.helper.label + " " + L.helper.modes[SET.helper[L.id]]; });
     };
     document.getElementById("speedBtn").onclick = function () { var sp = [1, 0.85, 0.7]; SET.speed = sp[(sp.indexOf(SET.speed) + 1) % sp.length]; saveSet(); AU.playbackRate = SET.speed; topControls(); };
   }
@@ -435,7 +435,14 @@
   window.addEventListener("hashchange", route);
   var keepScroll = false;
   function rerender() { keepScroll = true; route(); }
-  var TABS = [["words", "단어"], ["wtest", "단어 테스트"], ["grammar", "문법"], ["dialogue", "대화"], ["reading", "독해"], ["review", "정리 테스트"]];
+  // 하루의 단계. 어느 언어든 이 순서 하나다(2026-12-23 사용자 지시: Day 형식은 지킨다). 글자·발음과 말하기는 그 자료가 있는 날에만 붙는다
+  function tabsOf(d) {
+    var t = [["words", "단어"], ["wtest", "단어 테스트"], ["grammar", "문법"], ["dialogue", "대화"], ["reading", "독해"], ["review", "정리 테스트"]];
+    if (d.say) t.splice(3, 0, ["say", d.readAloud ? "읽기" : "말하기"]);
+    if (d.letters || d.snd) t.unshift(["sound", d.letters ? "글자" : "발음"]);
+    return t;
+  }
+  function stepsLeft(lang, d) { var g = prog(lang, d.day); return tabsOf(d).filter(function (t) { return !g[t[0]]; }); }
   function route() {
     stopAudio(); SAY = []; QZ = null; CARD = null;
     var p = location.hash.replace(/^#\/?/, "").split("/");
@@ -446,14 +453,15 @@
     ROUTE.sound = !!(ROUTE.lang && p[1] === "sound");
     ROUTE.cases = !!(ROUTE.lang && p[1] === "cases");
     ROUTE.verbs = !!(ROUTE.lang && p[1] === "verbs");
-    ROUTE.tab = ROUTE.day ? (TABS.some(function (t) { return t[0] === p[2]; }) ? p[2] : "words") : null;
-    ROUTE.basic = !!(ROUTE.lang && (p[1] === "srs" || (p[1] === "b" && courseOf(ROUTE.lang))));
+    var rd = ROUTE.day && dayOf(ROUTE.lang, ROUTE.day);   // 단계를 적지 않은 주소는 아직 안 한 첫 단계를 연다
+    ROUTE.tab = rd ? (tabsOf(rd).some(function (t) { return t[0] === p[2]; }) ? p[2] : (stepsLeft(ROUTE.lang, rd)[0] || ["words"])[0]) : null;
+    ROUTE.srs = !!(ROUTE.lang && p[1] === "srs");
     var sy = window.scrollY;
     document.body.setAttribute("data-lang", ROUTE.lang || "");
     topControls();
     if (!ROUTE.lang) viewHome();
     else if (p[1] === "wrong") viewWrong(ROUTE.lang);
-    else if (ROUTE.basic) { if (p[1] === "srs") viewSrs(ROUTE.lang); else viewLesson(ROUTE.lang, +p[2], p[3]); }
+    else if (ROUTE.srs) viewSrs(ROUTE.lang);
     else if (p[1] === "print") viewPrint(ROUTE.lang);
     else if (ROUTE.check) viewCheck(ROUTE.lang, +p[2]);
     else if (ROUTE.report) viewReport(ROUTE.lang, +p[2]);
@@ -470,25 +478,66 @@
   }
 
   // ---------- 첫 화면 ----------
-  function dayDone(lang, d) {
-    var g = prog(lang, d.day), n = 0;
-    ["words", "grammar", "dialogue"].forEach(function (k) { if (g[k]) n++; });
-    ["wtest", "reading", "review"].forEach(function (k) { if (g[k]) n++; });
-    return n;
+  function dayDone(lang, d) { return tabsOf(d).length - stepsLeft(lang, d).length; }
+  function dayFull(lang, d) { return !stepsLeft(lang, d).length; }
+  function dayNo(t) { var d = t ? new Date(t) : new Date(); return Math.floor((d.getTime() - d.getTimezoneOffset() * 60000) / 86400000); }
+  function tMax(o) { return Object.keys(o || {}).reduce(function (m, k) { return Math.max(m, o[k] && o[k].t || 0); }, 0); }
+  // 단계 옆에 적는 분량(아직 안 한 단계) 또는 점수(마친 단계)
+  function stepNote(lang, d, k) {
+    var v = prog(lang, d.day)[k], rv = d.review || {};
+    if (v && v.n) return v.s + " / " + v.n;
+    if (v) return "";
+    if (k === "sound") return d.letters ? d.letters.length + "자" : "";
+    if (k === "words") return d.words.length + "개";
+    if (k === "wtest") return d.words.length + "문항";
+    if (k === "grammar") return d.grammar.length + "가지";
+    if (k === "say") return d.say.length + "문장";
+    if (k === "dialogue") return d.dialogue.lines.length + "줄";
+    if (k === "reading") return d.reading.reduce(function (n, r) { return n + r.qs.length; }, 0) + "문항";
+    return reviewCount(d) + "문항";
   }
-  var GLYPH = { ja: "あ", zh: "中", ru: "Я" };
+  function weekTable() {   // 이번 주에 공부한 날(월~일)
+    var now = dayNo(), wd = (new Date().getDay() + 6) % 7, mon = now - wd;
+    return '<table class="week"><caption>이번 주</caption><thead><tr><th></th>' + ["월", "화", "수", "목", "금", "토", "일"].map(function (x, i) { return "<th" + (i === wd ? ' class="on"' : "") + ">" + x + "</th>"; }).join("") + "</tr></thead><tbody>" +
+      LANGS.map(function (L) {
+        var hit = {}; Object.keys(PROG).forEach(function (k) { if (k.indexOf(L.id + "-") === 0) Object.keys(PROG[k]).forEach(function (j) { var t = PROG[k][j] && PROG[k][j].t; if (t) hit[dayNo(t)] = 1; if (j === "first" && t) hit[dayNo(t)] = 1; }); });
+        var h = ""; for (var i = 0; i < 7; i++) h += '<td><i class="' + (hit[mon + i] ? "on" : i > wd ? "later" : "") + '"' + (hit[mon + i] ? ' title="공부함"' : "") + "></i></td>";
+        return '<tr data-l="' + L.id + '"><th>' + esc(L.ko) + "</th>" + h + "</tr>";
+      }).join("") + "</tbody></table>";
+  }
+  // 오늘 볼 것: 오늘 다 끝낸 Day가 있으면 그것, 없으면 이어서 할 Day나 종합 점검
+  function todayOf(lang) {
+    var today = dayNo(), nx = nextOf(lang), m = String(nx || "").match(/^(Day|종합 점검) (\d+)$/), done = null;
+    days(lang).forEach(function (d) { if (dayFull(lang, d) && dayNo(tMax(prog(lang, d.day)) || 1) === today) done = d; });
+    var r = { done: done, day: m && m[1] === "Day" ? dayOf(lang, +m[2]) : null, check: m && m[1] !== "Day" ? checksOf(lang).filter(function (c) { return c.no === +m[2]; })[0] : null };
+    r.started = !!(r.day && dayDone(lang, r.day));
+    return r;
+  }
   function viewHome() {
-    var h = '<h1 class="home-h">오늘 할 공부</h1><ul class="langs">';
+    var now = new Date();
+    var h = '<header class="today"><div><p class="td-d">' + (now.getMonth() + 1) + "월 " + now.getDate() + "일 " + "일월화수목금토".charAt(now.getDay()) + '요일</p><h1>오늘 할 공부</h1></div>' + weekTable() + '</header><div class="plans">';
     LANGS.forEach(function (L) {
-      var c = courseOf(L.id), nb = bNext(L.id), nx = nextOf(L.id), due = srsDue(L.id).length;
-      var ds = days(L.id), full = ds.filter(function (d) { return dayDone(L.id, d) === 6; }).length;
-      var st = nb ? "기초 과정 " + c.lessons.filter(function (l) { return bDone(L.id, l.no); }).length + " / " + c.lessons.length + "과" : "회화 과정 " + full + " / " + ds.length + "일";
-      h += '<li class="lang-row" data-l="' + L.id + '"><a class="lang-card" href="#/' + L.id + '"><span class="lang-name">' + esc(L.ko) + '</span><span class="lang-meta">' + st + "</span></a>" +
-        '<div class="lang-do">' + (due ? '<a class="btn" href="#/' + L.id + '/srs">복습 ' + due + "장</a>" : "") +
-        (nx ? '<a class="btn' + (due ? " ghost" : "") + '" href="' + nextHref(L.id) + '">' + esc(nb ? nb.no + "과 " + nb.t : nx) + "</a>" : '<span class="sub">모두 끝냈습니다</span>') + "</div></li>";
+      var lang = L.id, t = todayOf(lang), due = srsDue(lang).length, d = t.done && !t.started ? t.done : t.day, over = d && d === t.done, ds = days(lang);
+      var top = '<a class="pn-top" href="#/' + lang + '"><span class="pn-l">' + esc(L.ko) + '</span><span class="pn-g">' + esc(L.goal) + "</span></a>";
+      h += '<section class="plan" data-l="' + lang + '"><div class="pn-head">' + top;
+      if (d) h += '<p class="pn-day">Day ' + d.day + "<small> / " + ds[ds.length - 1].day + '</small></p><h2>' + K(d.title, lang, 0) + '</h2><p class="pn-t">' + K(d.theme || "", lang, 0) + "</p>";
+      else if (t.check) h += '<p class="pn-day">종합 점검 ' + t.check.no + '</p><h2>Day ' + t.check.from + "~" + t.check.to + "</h2>";
+      else h += '<p class="pn-day">Day ' + ds.length + '</p><h2>모두 마쳤습니다</h2>';
+      h += '</div><ol class="steps">';
+      if (due) h += '<li class="now"><a href="#/' + lang + '/srs"><i class="bx"></i><span>복습 카드</span><small>' + due + "장</small></a></li>";
+      if (d) {
+        var left = stepsLeft(lang, d), first = left[0] && left[0][0];
+        tabsOf(d).forEach(function (s) {
+          var on = !left.some(function (x) { return x[0] === s[0]; });
+          h += '<li class="' + (on ? "done" : s[0] === first && !due ? "now" : "") + '"><a href="#/' + lang + "/" + d.day + "/" + s[0] + '"><i class="bx">' + (on ? ICON.check : "") + "</i><span>" + esc(s[1]) + "</span><small>" + stepNote(lang, d, s[0]) + "</small></a></li>";
+        });
+      } else if (t.check) h += '<li class="' + (due ? "" : "now") + '"><a href="#/' + lang + "/check/" + t.check.no + '"><i class="bx"></i><span>종합 점검 ' + t.check.no + "</span><small></small></a></li>";
+      h += '</ol><div class="pn-f">';
+      if (over) h += '<p class="pn-ok">오늘 분량을 마쳤습니다.</p>' + (nextOf(lang) ? '<a class="pn-nx" href="' + nextHref(lang) + '">' + esc(nextOf(lang)) + " 미리 하기</a>" : "");
+      else if (d || t.check) h += '<a class="btn" href="' + (due ? "#/" + lang + "/srs" : nextHref(lang)) + '">' + (due ? "복습부터 하기" : d && dayDone(lang, d) ? "이어서 하기" : "시작하기") + "</a>";
+      h += "</div></section>";
     });
-    $app.innerHTML = h + "</ul>" +
-      '<section class="device"><h2>설정</h2><div class="dv-row" id="syncRow"></div><div class="dv-row" id="pushRow"></div></section>';
+    $app.innerHTML = h + '</div><section class="device"><div class="dv-row" id="syncRow"></div><div class="dv-row" id="pushRow"></div></section>';
     syncUI();
     pushUI();
   }
@@ -540,7 +589,7 @@
     var changed = JSON.stringify(doc.prog) !== JSON.stringify(PROG) || JSON.stringify(doc.wrong) !== JSON.stringify(WRONG);
     PROG = doc.prog || {}; WRONG = doc.wrong || {};
     save("fl_prog", PROG); save("fl_wrong", WRONG);
-    if (changed && !ROUTE.day && !ROUTE.check && !ROUTE.basic) rerender();   // Day·종합 점검 화면(테스트 중일 수 있음)은 건드리지 않는다
+    if (changed && !ROUTE.day && !ROUTE.check && !ROUTE.srs) rerender();   // Day·종합 점검 화면(테스트 중일 수 있음)은 건드리지 않는다
     nextUpSave();
   }
   function syncPull() {
@@ -656,61 +705,112 @@
     });
   }
 
+  // 하위 화면(복습·오답 노트·발음·격·동사·리포트·종합 점검·인쇄물)의 색 띠 머리
+  function subHead(L, title, sub) {
+    return '<header class="slab sub-h"><nav class="crumb"><a href="#/">처음</a> / <a href="#/' + L.id + '">' + esc(L.ko) + "</a></nav><h1>" + esc(title) + "</h1>" + (sub ? '<p class="sl-s">' + sub + "</p>" : "") + "</header>";
+  }
+
   // ---------- 언어 화면 ----------
   function viewLang(lang) {
-    var L = LBY[lang], ds = days(lang), nw = Object.keys(wrongOf(lang)).length, c = courseOf(lang), nb = bNext(lang), due = srsDue(lang).length;
-    var h = '<nav class="crumb"><a href="#/">처음</a> / <span>' + esc(L.ko) + '</span></nav><section class="hero small"><h1>' + esc(L.ko) + '</h1><p class="sub">목표 ' + esc(L.goal) + "</p></section>";
-    if (due || nb) h += '<div class="row-actions">' + (due ? '<a class="btn" href="#/' + lang + '/srs">복습 ' + due + "장</a>" : "") + (nb ? '<a class="btn' + (due ? " ghost" : "") + '" href="#/' + lang + "/b/" + nb.no + '">' + nb.no + "과 " + esc(nb.t) + "</a>" : "") + "</div>";
-    h += '<nav class="tools"><a href="#/' + lang + '/wrong">오답 노트' + (nw ? " (" + nw + ")" : "") + "</a>" + (soundPack(lang) ? '<a href="#/' + lang + '/sound">발음 연습</a>' : "") + (L.casebook ? '<a href="#/' + lang + '/cases">격 변화</a>' : "") + (L.verbbook ? '<a href="#/' + lang + '/verbs">동사 활용</a>' : "") + '<a href="#/' + lang + '/print">인쇄물 (PDF)</a></nav>';
-    if (c) {
-      h += '<h2 class="part">기초 과정</h2><ol class="toc">' + c.lessons.map(function (l) {
-        var r = bRec(lang, l.no), st = bSteps(l), n = st.filter(function (k) { return r[k]; }).length;
-        return '<li><a href="#/' + lang + "/b/" + l.no + '"' + (nb && nb.no === l.no ? ' class="now"' : "") + '><span class="toc-n">' + l.no + '</span><span class="toc-t">' + esc(l.t) + '</span><span class="toc-c">' + T(l.c, lang, 0) + '</span><span class="toc-s">' + (r.done ? "마침" : n ? n + " / " + st.length : "") + "</span></a></li>";
-      }).join("") + '</ol><h2 class="part">회화 과정</h2><p class="hint">기초 과정을 마친 뒤 이어서 합니다.</p>';
-    }
-    h += '<div class="day-list">';
-    ds.forEach(function (d) {
-      var g = prog(lang, d.day);
-      var st = TABS.map(function (t) {
-        var v = g[t[0]], on = !!v, sc = v && v.n ? " " + v.s + "/" + v.n : "";
-        return '<span class="pill' + (on ? " on" : "") + '">' + (on ? ICON.check : "") + esc(t[1]) + esc(sc) + "</span>";
-      }).join("");
-      var dn = dayDone(lang, d);
-      h += '<a class="day-card' + (dn === 6 ? " all-done" : "") + '" href="#/' + lang + "/" + d.day + '"><div class="day-head"><span class="day-no">Day ' + d.day + '</span><span class="day-title">' + K(d.title, lang, 0) + "</span>" +
-        '<span class="day-count" title="끝낸 단계">' + (dn === 6 ? ICON.check + " 완료" : dn + " / 6") + "</span></div>" +
-        (d.theme ? '<div class="day-theme">' + K(d.theme, lang, 0) + "</div>" : "") + '<div class="pills">' + st + "</div></a>";
-      checksOf(lang).forEach(function (c) { if (c.to === d.day) h += checkCard(lang, c); });
-      reportsOf(lang).forEach(function (r) { if (r.to === d.day) h += reportLink(lang, r); });
+    var L = LBY[lang], ds = days(lang), nw = Object.keys(wrongOf(lang)).length, due = srsDue(lang).length, nx = nextOf(lang), full = ds.filter(function (d) { return dayFull(lang, d); }).length;
+    var h = '<header class="slab"><nav class="crumb"><a href="#/">처음</a></nav><h1>' + esc(L.ko) + '</h1><p class="sl-s">목표 ' + esc(L.goal) + "</p>" +
+      '<div class="sl-b"><span class="sl-n"><b>' + full + "</b> / " + ds.length + '일</span><i class="sl-p"><u style="width:' + Math.round(full / ds.length * 100) + '%"></u></i>' +
+      (nx ? '<a class="btn inv" href="' + nextHref(lang) + '">' + esc(nx) + "</a>" : "") + "</div></header>";
+    h += '<nav class="tools"><a href="#/' + lang + '/srs">복습 카드' + (due ? " <b>" + due + "</b>" : "") + '</a><a href="#/' + lang + '/wrong">오답 노트' + (nw ? " <b>" + nw + "</b>" : "") + "</a>" + (soundPack(lang) ? '<a href="#/' + lang + '/sound">발음 연습</a>' : "") + (L.casebook ? '<a href="#/' + lang + '/cases">격 변화</a>' : "") + (L.verbbook ? '<a href="#/' + lang + '/verbs">동사 활용</a>' : "") + '<a href="#/' + lang + '/print">인쇄물</a></nav>';
+    var from = 0, units = checksOf(lang).map(function (c) { return { from: c.from, to: c.to, c: c }; }), last = ds[ds.length - 1].day;
+    units.forEach(function (u) { from = Math.max(from, u.to); }); if (from < last) units.push({ from: from + 1, to: last });
+    units.forEach(function (u) {
+      var ud = ds.filter(function (d) { return d.day >= u.from && d.day <= u.to; }), rec = u.c && checkRec(lang, u.c.no), f = rec && rec.first, over = ud.every(function (d) { return dayFull(lang, d); }) && (!u.c || f);
+      h += '<details class="unit"' + (over ? "" : " open") + "><summary><h2>Day " + u.from + "~" + u.to + '</h2><span>' + (over ? "마침" + (f ? ", 종합 점검 " + f.s + " / " + f.n : "") : "") + '</span></summary><ol class="day-list">';
+      ud.forEach(function (d) {
+        var g = prog(lang, d.day), st = tabsOf(d), dn = dayDone(lang, d), all = dn === st.length;
+        h += '<li><a class="day-card' + (all ? " all-done" : nx === "Day " + d.day ? " now" : "") + '" href="#/' + lang + "/" + d.day + '"><span class="day-no">' + d.day + '</span><span class="day-title">' + K(d.title, lang, 0) + '</span><span class="day-theme">' + K(d.theme || "", lang, 0) + "</span>" +
+          '<span class="day-st" role="img" aria-label="' + st.length + "단계 가운데 " + dn + '단계 마침">' + st.map(function (t) { var v = g[t[0]]; return '<i class="' + (v ? "on" : "") + '" title="' + esc(t[1]) + (v && v.n ? " " + v.s + "/" + v.n : "") + '"></i>'; }).join("") + "</span>" +
+          '<span class="day-count">' + (all ? (g.review && g.review.n ? g.review.s + " / " + g.review.n : "마침") : dn ? dn + " / " + st.length : "") + "</span></a></li>";
+      });
+      if (u.c) h += '<li><a class="day-card check-card' + (nx === "종합 점검 " + u.c.no ? " now" : "") + '" href="#/' + lang + "/check/" + u.c.no + '"><span class="day-no"></span><span class="day-title">종합 점검 ' + u.c.no + '</span><span class="day-theme">Day ' + u.from + "~" + u.to + '</span><span class="day-st"></span><span class="day-count">' + (f ? f.s + " / " + f.n : "") + "</span></a></li>";
+      reportsOf(lang).forEach(function (r) { if (r.to === u.to) h += "<li>" + reportLink(lang, r) + "</li>"; });
+      h += "</ol></details>";
     });
-    $app.innerHTML = h + "</div>";
+    $app.innerHTML = h;
   }
 
   // ---------- Day ----------
   function viewDay(lang, n, tab) {
     var L = LBY[lang], d = dayOf(lang, n);
     if (!d) { $app.innerHTML = '<p class="sub">없는 날입니다. <a href="#/' + lang + '">돌아가기</a></p>'; return; }
-    var ds = days(lang), idx = ds.indexOf(d);
-    var h = '<nav class="crumb"><a href="#/">처음</a> / <a href="#/' + lang + '">' + esc(L.ko) + "</a> / <span>Day " + n + "</span></nav>";
-    h += '<header class="day-hd"><div><div class="day-no">Day ' + n + '</div><h1>' + K(d.title, lang, 0) + "</h1>" + (d.theme ? '<p class="sub">' + K(d.theme, lang, 0) + "</p>" : "") + "</div>" +
-      '<div class="day-nav">' + (idx > 0 ? '<a class="btn ghost sm" href="#/' + lang + "/" + ds[idx - 1].day + "/" + tab + '">Day ' + ds[idx - 1].day + "</a>" : "") +
-      (idx < ds.length - 1 ? '<a class="btn ghost sm" href="#/' + lang + "/" + ds[idx + 1].day + "/" + tab + '">Day ' + ds[idx + 1].day + "</a>" : "") + "</div></header>";
-    var g = prog(lang, n);
-    h += '<nav class="tabs">' + TABS.map(function (t) {
-      return '<a class="tab' + (t[0] === tab ? " on" : "") + (g[t[0]] ? " done" : "") + '" href="#/' + lang + "/" + n + "/" + t[0] + '">' + esc(t[1]) + "</a>";
-    }).join("") + "</nav>";
-    h += '<div id="pane"></div>';
+    var ds = days(lang), idx = ds.indexOf(d), g = prog(lang, n);
+    var h = '<header class="slab day"><nav class="crumb"><a href="#/">처음</a> / <a href="#/' + lang + '">' + esc(L.ko) + '</a></nav><div class="sl-d"><p class="day-no">Day ' + n + "</p><h1>" + K(d.title, lang, 0) + "</h1>" + (d.theme ? '<p class="sl-s">' + K(d.theme, lang, 0) + "</p>" : "") + "</div>" +
+      '<nav class="day-nav">' + (idx > 0 ? '<a href="#/' + lang + "/" + ds[idx - 1].day + '">Day ' + ds[idx - 1].day + "</a>" : "") + (idx < ds.length - 1 ? '<a href="#/' + lang + "/" + ds[idx + 1].day + '">Day ' + ds[idx + 1].day + "</a>" : "") + "</nav></header>";
+    h += '<nav class="tabs" aria-label="오늘 단계">' + tabsOf(d).map(function (t, i) {
+      return '<a class="tab' + (t[0] === tab ? " on" : "") + (g[t[0]] ? " done" : "") + '"' + (t[0] === tab ? ' aria-current="step"' : "") + ' href="#/' + lang + "/" + n + "/" + t[0] + '"><i>' + (g[t[0]] ? ICON.check : i + 1) + "</i>" + esc(t[1]) + "</a>";
+    }).join("") + '</nav><div id="pane"></div>';
     $app.innerHTML = h;
-    var pane = document.getElementById("pane");
-    ({ words: paneWords, wtest: paneWTest, grammar: paneGrammar, dialogue: paneDialogue, reading: paneReading, review: paneReview })[tab](pane, d, L);
+    var on = document.querySelector(".tab.on"), bar = document.querySelector(".tabs"); if (on) bar.scrollLeft = on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2;
+    ({ sound: paneSound, words: paneWords, wtest: paneWTest, grammar: paneGrammar, say: paneSay, dialogue: paneDialogue, reading: paneReading, review: paneReview })[tab](document.getElementById("pane"), d, L);
   }
-  function doneBtn(lang, day, key, label) {
-    var on = !!prog(lang, day)[key];
-    return '<div class="done-row"><button type="button" class="btn ' + (on ? "ghost" : "") + '" data-done="' + key + '">' + (on ? ICON.check + " 학습 완료" : esc(label || "학습 완료로 표시")) + "</button></div>";
+  // 이 단계 다음에 할 것: 뒤쪽의 안 한 단계 → 앞쪽의 안 한 단계 → 그날 마침
+  function nextStep(lang, day, key) {
+    var d = dayOf(lang, day), g = prog(lang, day), st = tabsOf(d), at = st.findIndex(function (t) { return t[0] === key; });
+    return st.slice(at + 1).concat(st.slice(0, at)).filter(function (t) { return !g[t[0]]; })[0] || null;
+  }
+  function nextBtn(lang, day, key) {
+    var t = nextStep(lang, day, key), nx = nextOf(lang);
+    if (t) return '<a class="btn" href="#/' + lang + "/" + day + "/" + t[0] + '">다음: ' + esc(t[1]) + "</a>";
+    return '<p class="day-over">Day ' + day + '을 마쳤습니다.</p><a class="btn" href="#/">오늘 할 공부로</a>' + (nx && nx !== "Day " + day ? '<a class="btn ghost" href="' + nextHref(lang) + '">' + esc(nx) + "</a>" : "");
+  }
+  function doneBtn(lang, day, key) {
+    var on = !!prog(lang, day)[key], t = nextStep(lang, day, key);
+    return '<div class="done-row">' + (on ? nextBtn(lang, day, key) + '<button type="button" class="txt" data-done="' + key + '">완료 취소</button>' : '<button type="button" class="btn" data-done="' + key + '">' + (t ? "마치고 다음: " + esc(t[1]) : "Day " + day + " 마치기") + "</button>") + "</div>";
   }
   function wireDone(pane, lang, day) {
     pane.querySelectorAll("[data-done]").forEach(function (b) {
-      b.onclick = function () { var g = prog(lang, day), k = b.getAttribute("data-done"); if (g[k]) delete g[k]; else g[k] = 1; saveProg(); rerender(); };
+      b.onclick = function () {
+        var g = prog(lang, day), k = b.getAttribute("data-done"), t = nextStep(lang, day, k);
+        if (g[k]) { delete g[k]; saveProg(); rerender(); return; }
+        g[k] = { t: Date.now() }; saveProg();
+        if (t) go("#/" + lang + "/" + day + "/" + t[0]); else rerender();
+      };
     });
+  }
+
+  // ----- 글자·발음 -----
+  function paneSound(pane, d, L) {
+    var lang = L.id, h = "", hp = lang === "ru" ? 1 : 0;   // 러시아어는 강세를 보인다
+    if (d.letters) {
+      // 예시 낱말: 그 글자로 시작하고 짧은 것부터, 되도록 겹치지 않게
+      var pool = allWords(lang, d.day).map(function (x) { return x.w; }).reverse(), used = {};
+      h += '<table class="lt"><tbody>' + d.letters.map(function (x) {
+        var ch = x.l.split(" ")[1], ex = pool.filter(function (w) { return FL.plain(w.w).toLowerCase().indexOf(ch) >= 0; })
+          .map(function (w) { var p = FL.plain(w.w).toLowerCase(); return { w: w, s: (used[w.w] ? 40 : 0) + (p.indexOf(ch) ? 10 : 0) + (/ /.test(p) ? 20 : 0) + p.length }; }).sort(function (a, b) { return a.s - b.s; }).map(function (x) { return x.w; })[0];
+        if (ex) used[ex.w] = 1;
+        return '<tr><th lang="ru">' + esc(x.l) + '</th><td class="lt-r">' + esc(x.r) + "</td><td>" + esc(x.k) + '</td><td class="lt-x">' + (ex ? T(ex.w, lang) + spk(ex.w, lang, "F") : "") + "</td></tr>";
+      }).join("") + "</tbody></table>";
+    }
+    (d.snd || []).forEach(function (s) {
+      h += '<section class="ls-sec"><h2>' + esc(s.h) + "</h2>" + s.ko.split("\n").map(function (p) { return "<p>" + K(p, lang, hp) + "</p>"; }).join("");
+      if (s.x.length) h += '<ul class="bl">' + s.x.map(function (x) { return '<li data-line><span class="bl-t">' + T(x.t, lang, hp) + ' <span class="bl-r">' + esc(x.r) + '</span></span><span class="bl-k">' + esc(x.k) + "</span>" + spk(x.t, lang, "F") + repBtn(x.t, lang) + "</li>"; }).join("") + "</ul>";
+      h += "</section>";
+    });
+    pane.innerHTML = h + '<p class="hint">듣고 바로 소리 내어 따라 합니다. <a href="#/' + lang + '/sound">발음 연습 더 하기</a></p>' + doneBtn(lang, d.day, "sound");
+    pane.addEventListener("click", function (e) {   // 느리게 3번
+      var b = e.target.closest("[data-rep]"); if (!b) return;
+      var s = SAY[+b.getAttribute("data-rep")]; stopAudio(); var my = ++seqId; markPlaying(b);
+      (function rep(i) { if (my !== seqId) return; if (i > 2) { markPlaying(null); return; } playOne(s.t, s.lang, s.v, 0.7).then(function () { setTimeout(function () { rep(i + 1); }, 450); }); })(0);
+    });
+    wireDone(pane, lang, d.day);
+  }
+
+  // ----- 말하기(글자를 배우는 날은 읽기) -----
+  function paneSay(pane, d, L) {
+    var lang = L.id, rd = d.readAloud;
+    pane.innerHTML = '<p class="hint">' + (rd ? "발음 표시 없이 소리 내어 읽고 답을 확인합니다." : "뜻을 보고 소리 내어 말한 뒤 답을 확인합니다. 막히면 '다시'를 누릅니다.") + '</p><div id="cbox"></div>';
+    var box = pane.querySelector("#cbox");
+    runCards(box, lang, d.say.map(sCard), { read: rd, onDone: function (miss) {
+      prog(lang, d.day).say = { t: Date.now() }; saveProg(); if (!rd) srsAdd(lang, d.say.map(function (x) { return sCard(x).key; }));
+      box.innerHTML = '<div class="card end"><h2>' + d.say.length + "개 가운데 " + (d.say.length - miss) + "개를 한 번에 " + (rd ? "읽었습니다" : "말했습니다") + '</h2><div class="row-actions">' + nextBtn(lang, d.day, "say") + '<button type="button" class="btn ghost" id="sayAgain">한 번 더</button></div></div>';
+      box.querySelector("#sayAgain").onclick = rerender;
+    } });
   }
 
   // ----- 단어 -----
@@ -957,13 +1057,14 @@
     if (z.wrong.length) {
       h += '<h3>틀린 문제</h3><ol class="r-wrong">' + z.wrong.map(function (q) { return "<li>" + '<div class="q-instr small">' + esc(q.instr) + "</div>" + q.prompt.replace(/<button[^>]*data-say[^>]*>[\s\S]*?<\/button>/, "") + '<div class="r-ans">정답: ' + (q.ans || q.opts[q.answer]) + "</div>" + (q.after || "") + "</li>"; }).join("") + "</ol>";
     }
-    h += '<div class="row-actions"><button type="button" class="btn" id="again">다시 풀기</button>' + (z.wrong.length ? '<button type="button" class="btn ghost" id="againWrong">틀린 것만 다시</button>' : "") + "</div></div>";
+    var nxb = z.opt.next ? z.opt.next() : "";
+    h += '<div class="row-actions">' + nxb + '<button type="button" class="btn' + (nxb ? " ghost" : "") + '" id="again">다시 풀기</button>' + (z.wrong.length ? '<button type="button" class="btn ghost" id="againWrong">틀린 것만 다시</button>' : "") + "</div></div>";
     z.box.innerHTML = h;
     if (z.qs[0]) applyHelper(z.qs[0].lang, z.box);
     var opt = z.opt, wrong = z.wrong, box = z.box;
     box.querySelector("#again").onclick = function () { runQuiz(box, opt.make(), opt); };
     var aw = box.querySelector("#againWrong");
-    if (aw) aw.onclick = function () { runQuiz(box, shuffle(wrong.map(function (q) { return q.remake ? q.remake() : q; })), Object.assign({}, opt, { onDone: null, summary: null })); };
+    if (aw) aw.onclick = function () { runQuiz(box, shuffle(wrong.map(function (q) { return q.remake ? q.remake() : q; })), Object.assign({}, opt, { onDone: null, summary: null, next: null })); };
     QZ = null;
     box.scrollIntoView({ block: "start" });
   }
@@ -971,13 +1072,21 @@
   // ----- 단어 테스트 -----
   function paneWTest(pane, d, L) {
     var lang = L.id;
-    function make() { return makeWordQs(shuffle(d.words.map(function (w) { return { w: w, day: d.day }; })), lang).map(function (q, i, all) { return q; }); }
-    startScreen(pane, "단어 테스트", d.words.length + "문항 · 뜻 고르기, 단어 고르기, 듣고 고르기" + (lang === "ja" ? ", 읽기 고르기" : lang === "zh" ? ", 병음 고르기" : "") + "가 섞여 나옵니다. 읽기 도움은 보이지 않습니다.", prog(lang, d.day).wtest, function () {
-      runQuiz(pane, make(), { make: make, onDone: function (s, n, log) { prog(lang, d.day).wtest = { s: s, n: n, t: Date.now(), log: log }; saveProg(); srsAdd(lang, d.words.map(function (w) { return wCard(w).key; })); log.forEach(function (x) { if (!x.ok) srsGrade(lang, "w:" + x.k.replace(/^w:\d+:/, "").toLowerCase(), false); }); } });
+    function make() { return makeWordQs(shuffle(d.words.map(function (w) { return { w: w, day: d.day }; })), lang).map(function (q, i) { return d.letters && i % 4 === 1 ? spellQ(q, d.words, lang) : q; }); }
+    startScreen(pane, "단어 테스트", d.words.length + "문항. 뜻 고르기, 단어 고르기, 듣고 고르기" + (lang === "ja" ? ", 읽기 고르기" : lang === "zh" ? ", 병음 고르기" : d.letters ? ", 글자 놓기" : "") + "가 섞여 나옵니다. 읽기 도움은 보이지 않습니다.", prog(lang, d.day).wtest, function () {
+      runQuiz(pane, make(), { make: make, next: function () { return nextBtn(lang, d.day, "wtest"); }, onDone: function (s, n, log) { prog(lang, d.day).wtest = { s: s, n: n, t: Date.now(), log: log }; saveProg(); srsAdd(lang, d.words.map(function (w) { return wCard(w).key; })); log.forEach(function (x) { if (!x.ok) srsGrade(lang, "w:" + x.k.replace(/^w:\d+:/, "").toLowerCase(), false); }); } });
     });
   }
+  // 글자를 배우는 날(러시아어): 듣고 글자를 차례로 놓기. 낱말 하나로 된 3~8자 단어만
+  function spellQ(q, words, lang) {
+    var w = words.filter(function (x) { return "w:" + q.wk === "w:" + q.wk.split(":")[0] + ":" + FL.plain(x.w); })[0], t = w && FL.plain(w.w);
+    if (!t || !/^[а-яё]{3,8}$/i.test(t)) return q;
+    var ch = Array.from(t);
+    return Object.assign({}, q, { ko: 1, instr: "듣고 글자를 차례로 놓으십시오.", prompt: '<div class="q-listen">' + spk(w.w, lang, "F", "big") + "</div>", listen: { t: w.w }, autoSay: null, ty: "spell",
+      tiles: ch.concat(pick("аоеинтрсквмл".split("").filter(function (x) { return ch.indexOf(x) < 0; }), 2)), sol: [t], sep: "", opts: [], answer: 0, ans: T(w.w, lang, 0) });
+  }
   function startScreen(pane, title, desc, last, start) {
-    pane.innerHTML = '<div class="start"><h2>' + esc(title) + '</h2><p class="sub">' + esc(desc) + "</p>" +
+    pane.innerHTML = '<div class="start">' + (title ? "<h2>" + esc(title) + "</h2>" : "") + '<p class="sub">' + esc(desc) + "</p>" +
       (last ? '<p class="last">지난 기록: ' + last.s + " / " + last.n + "</p>" : "") +
       '<button type="button" class="btn" id="startQ">시작</button></div>';
     pane.querySelector("#startQ").onclick = start;
@@ -1014,7 +1123,7 @@
   // 격 정리표: 6격 전체를 보이되, 그날까지 배운 줄만 채운다(러시아어 Day 2부터)
   function caseBox(L, day) {
     var lang = L.id;
-    return '<details class="cases" open><summary>격 정리 — Day ' + day + "까지</summary>" +
+    return '<details class="cases" open><summary>격 정리 (Day ' + day + "까지)</summary>" +
       '<p class="hint">러시아어 명사·대명사는 문장 속 역할에 따라 끝이 바뀝니다. 이것을 격이라 하고 모두 6개입니다. 지금까지 배운 것만 채워 두었습니다.' + (L.casebook ? ' <a href="#/' + lang + '/cases">6격 전체 정리 보기</a>' : '') + '</p><ol class="case-l">' +
       L.cases.map(function (c) {
         var got = c.learn.filter(function (x) { return x.day <= day; });
@@ -1024,7 +1133,7 @@
       }).join("") + "</ol></details>";
   }
   function paneGrammar(pane, d, L) {
-    var lang = L.id, h = L.cases && d.day >= 2 ? caseBox(L, d.day) : "";
+    var lang = L.id, h = L.cases && L.cases.some(function (c, i) { return i && c.learn.some(function (x) { return x.day <= d.day; }); }) ? caseBox(L, d.day) : "";
     d.grammar.forEach(function (g, gi) {
       h += '<article class="gcard"><header><span class="g-no">' + (gi + 1) + '</span><h2>' + T(g.p, lang) + '</h2></header><div class="g-mean">' + K(g.m, lang) + "</div>" +
         (g.form ? '<div class="g-form"><span class="lbl">접속</span>' + K(g.form, lang) + "</div>" : "") +
@@ -1064,32 +1173,55 @@
   function paneDialogue(pane, d, L) {
     var lang = L.id, dg = d.dialogue, cast = dg.cast, ids = Object.keys(cast);
     var h = '<div class="dlg-hd"><h2>' + T(dg.title, lang) + "</h2>" + (dg.scene ? '<p class="sub">' + K(dg.scene, lang) + "</p>" : "") +
-      '<div class="cast">' + ids.map(function (id, i) { var c = cast[id]; return '<span class="who s' + i + '">' + T(c.name, lang) + '<small>' + esc(c.ko || "") + " · " + (c.voice.charAt(0) === "M" ? "남" : "여") + "</small></span>"; }).join("") + "</div></div>";
+      '<div class="cast">' + ids.map(function (id, i) { var c = cast[id]; return '<span class="who s' + i + '">' + T(c.name, lang) + '<small>' + esc(c.ko || "") + ", " + (c.voice.charAt(0) === "M" ? "남" : "여") + "</small></span>"; }).join("") + "</div></div>";
     h += glossBox(d, lang);
     h += '<div class="toolbar"><button type="button" class="btn sm" id="playAll" data-list=".line" data-all="대화 듣기">' + ICON.play + ' <span class="pa-l">대화 듣기</span></button><button type="button" class="btn sm ghost" id="stopAll" aria-label="멈춤" title="멈춤">' + ICON.stop + ' <span class="st-l">멈춤</span></button>' +
-      '<label class="tgl"><input type="checkbox" id="showTr"' + (SET.tr ? " checked" : "") + "> 해석</label></div>" +
-      '<p class="hint">말풍선을 누르면 그 줄부터 이어서 듣습니다(다시 누르면 그 줄을 한 번 더). 스피커 단추는 그 줄만 읽습니다.</p>';
+      '<label class="tgl"><input type="checkbox" id="showTr"' + (SET.tr ? " checked" : "") + "> 해석</label>" +
+      '<label class="tgl">역할 <select id="role"><option value="">듣기만</option>' + ids.map(function (id) { return '<option value="' + id + '">' + esc(cast[id].ko || FL.plain(cast[id].name)) + "</option>"; }).join("") + "</select></label></div>" +
+      '<p class="hint" id="dlgHint">말풍선을 누르면 그 줄부터 이어서 듣습니다(다시 누르면 그 줄을 한 번 더). 스피커 단추는 그 줄만 읽습니다.</p>';
     h += '<ol class="dlg' + (SET.tr ? "" : " no-tr") + '">';
     dg.lines.forEach(function (ln, i) {
       var si = ids.indexOf(ln.s), c = cast[ln.s];
+      if (ln.sc) h += '<li class="scene">' + esc(ln.sc) + "</li>";
       h += '<li class="line s' + si + (si % 2 ? " right" : "") + '" id="ln' + i + '" data-ln="' + i + '"><div class="av s' + si + '" aria-hidden="true" lang="' + L.tag + '">' + esc(initial(c.name)) + '</div>' +
-        '<div class="ln-body"><div class="who-n">' + T(c.name, lang) + '</div><div class="bubble" role="button" tabindex="0" title="여기서부터 이어 듣기"><div class="ln-t">' + T(ln.t, lang) + spk(ln.t, lang, c.voice) + '</div><div class="ln-k">' + K(ln.k, lang) + "</div></div></div></li>";
+        '<div class="ln-body"><div class="who-n">' + T(c.name, lang) + '</div><div class="bubble" role="button" tabindex="0" title="여기서부터 이어 듣기"><div class="ln-t">' + T(ln.t, lang) + spk(ln.t, lang, c.voice) + '</div><div class="ln-k">' + K(ln.k, lang) + "</div></div>" + '<button type="button" class="btn sm ln-me" hidden>말했음</button></div></li>';
     });
     h += "</ol>";
     if (dg.notes && dg.notes.length) h += '<section class="notes"><h3>표현 정리</h3><dl>' + dg.notes.map(function (n) { return "<dt>" + T(n.t, lang) + "</dt><dd>" + K(n.k, lang) + "</dd>"; }).join("") + "</dl></section>";
     h += doneBtn(lang, d.day, "dialogue");
     pane.innerHTML = h;
     pane.querySelector("#showTr").onchange = function (e) { SET.tr = e.target.checked; saveSet(); holdView(function () { pane.querySelector(".dlg").classList.toggle("no-tr", !SET.tr); }); };
+    var list = pane.querySelector(".dlg");
     function items() { return dg.lines.map(function (ln, i) { return { t: ln.t, v: cast[ln.s].voice, el: document.getElementById("ln" + i), who: FL.plain(cast[ln.s].name).split(ACUTE).join("") }; }); }
     function from(i) {
       var el = document.getElementById("ln" + i), j = plIndexOf(el);
       if (j >= 0) plJump(j); else playSeq(items(), lang, i);
     }
-    pane.querySelector("#playAll").onclick = function () { playSeq(items(), lang, viewIndex(".line")); };
-    pane.querySelector("#stopAll").onclick = stopAudio;
-    var list = pane.querySelector(".dlg");
+    // 역할 연습: 고른 사람의 줄은 뜻만 보이고, 말한 뒤 '말했음'을 누르면 정답을 들려주고 이어 간다
+    var me = null, run = 0, hint0 = pane.querySelector("#dlgHint").textContent;
+    function setRole(id) {
+      run++; stopAudio(); me = id || null; list.classList.toggle("role", !!me);
+      list.querySelectorAll(".line").forEach(function (li, i) { li.classList.toggle("mine", dg.lines[i].s === me); li.classList.remove("shown", "turn"); li.querySelector(".ln-me").hidden = true; });
+      pane.querySelector("#dlgHint").textContent = me ? "내 차례가 오면 뜻을 보고 말한 뒤 '말했음'을 누릅니다." : hint0;
+    }
+    function playRole() {
+      setRole(me); var my = run, it = items();
+      (function step(i) {
+        if (my !== run || !document.body.contains(list)) return;
+        if (i >= it.length) { markPlaying(null); return; }
+        var li = it[i].el, b = li.querySelector(".ln-me");
+        function say() { stopAudio(); markPlaying(li); playOne(it[i].t, lang, it[i].v).then(function () { setTimeout(function () { step(i + 1); }, 350); }); }
+        plFollow(li);
+        if (dg.lines[i].s !== me) return say();
+        li.classList.add("turn"); b.hidden = false;
+        b.onclick = function (e) { e.stopPropagation(); b.hidden = true; li.classList.remove("turn"); li.classList.add("shown"); say(); };
+      })(0);
+    }
+    pane.querySelector("#role").onchange = function (e) { setRole(e.target.value); };
+    pane.querySelector("#playAll").onclick = function () { if (me) playRole(); else playSeq(items(), lang, viewIndex(".line")); };
+    pane.querySelector("#stopAll").onclick = function () { run++; stopAudio(); };
     list.addEventListener("click", function (e) {
-      var li = e.target.closest(".line"); if (!li || e.target.closest("[data-say]") || selecting()) return;
+      var li = e.target.closest(".line"); if (!li || me || e.target.closest("[data-say]") || selecting()) return;
       from(+li.getAttribute("data-ln"));
     });
     list.addEventListener("keydown", function (e) {
@@ -1108,7 +1240,7 @@
       // 제목은 보이지 않는다(글의 요지를 스스로 파악하게, 2026-11-24 사용자 지시)
       h += '<article class="passage"><header>' +
         '<button type="button" class="btn sm" data-pall="' + ri + '">' + ICON.play + ' 전체 듣기</button><button type="button" class="btn sm ghost stopA">' + ICON.stop + "</button>" +
-        '<span class="count">' + FL.plain(r.text).replace(/\s/g, "").length + (lang === "ru" ? "자" : "자") + " · " + r.qs.length + "문항</span></header>" +
+        '<span class="count">' + FL.plain(r.text).replace(/\s/g, "").length + "자, " + r.qs.length + "문항</span></header>" +
         paras.map(function (p, pi) { return '<p class="para" id="p' + ri + "_" + pi + '">' + T(p, lang) + spk(p, lang, r.voice || "F", "para-spk") + "</p>"; }).join("") + "</article>";
       h += '<ol class="rq">';
       r.qs.forEach(function (q, qi) {
@@ -1158,7 +1290,9 @@
       });
       pane.querySelectorAll(".trans").forEach(function (t) { t.hidden = false; });
       prog(lang, d.day).reading = { s: s, n: n, t: Date.now() }; saveProg();
-      var b = pane.querySelector("#grade"); b.textContent = s + " / " + n + " · 다시 풀기"; b.onclick = function () { rerender(); };
+      var b = pane.querySelector("#grade"); var row = b.parentNode;
+      row.innerHTML = '<b class="rd-s">맞음 ' + s + " / " + n + "</b>" + nextBtn(lang, d.day, "reading") + '<button type="button" class="btn ghost" id="grade">다시 풀기</button>';
+      row.querySelector("#grade").onclick = function () { rerender(); };
     };
   }
 
@@ -1214,6 +1348,11 @@
   }
 
   // ----- 정리 테스트 -----
+  var ORDER_N = 4;   // 정리 테스트의 낱말 놓기 문항 수
+  function reviewCount(d) {
+    var rv = d.review || {};
+    return 10 + (rv.grammar ? rv.grammar.length : 0) + (rv.listen || []).length + (rv.talk || []).length + (d.order ? Math.min(ORDER_N, d.order.length) : 0) + (rv.reading ? rv.reading.qs.length : 0);
+  }
   function paneReview(pane, d, L) {
     var lang = L.id;
     function make() {
@@ -1228,6 +1367,7 @@
       if (rv.talk) rv.talk.forEach(function (x, i) { var q = talkQ(x, lang); q.key = "t:" + i; q.ty = "talk"; qs.push(q); });
       if (rv.listen) rv.listen.forEach(function (x, i) { var q = listenQ(x, lang); q.key = "l:" + i; q.ty = "listen-s"; qs.push(q); });
       else pick(d.dialogue.lines.filter(function (l) { return FL.plain(l.t).length > 3; }), 2).forEach(function (ln) { qs.push(dialogQ(d, ln, lang)); });
+      if (d.order) pick(d.order, ORDER_N).forEach(function (x) { var q = tileQ(x, d, lang); q.tag = "문장"; qs.push(q); });
       qs = shuffle(qs);
       // 독해: 학습용과 다른 지문. 지문을 문제마다 함께 보인다
       if (d.review && d.review.reading) qs = qs.concat(passageQs(d.review.reading, lang).map(function (q, i) { q.key = "r:" + i; q.ty = "reading"; return q; }));
@@ -1235,8 +1375,8 @@
     }
     var rv0 = d.review || {}, nG = rv0.grammar ? rv0.grammar.length : d.grammar.reduce(function (s, g) { return s + (g.quiz || []).length; }, 0), nL = (rv0.listen ? rv0.listen.length : 2) + (rv0.talk ? rv0.talk.length : 0);
     var nR = d.review && d.review.reading ? d.review.reading.qs.length : 0;
-    startScreen(pane, "정리 테스트", "단어 10문항(오늘 단어와 지난 날 단어에서 무작위), 문법 " + nG + "문항, 듣기 " + nL + "문항" + (nR ? ", 독해 " + nR + "문항" : "") + ". 문법·듣기·독해는 학습 화면에 나오지 않은 새 문장입니다. 읽기 도움은 보이지 않습니다.", prog(lang, d.day).review, function () {
-      runQuiz(pane, make(), { make: make, onDone: function (s, n, log) { prog(lang, d.day).review = { s: s, n: n, t: Date.now(), log: log }; saveProg(); } });
+    startScreen(pane, "정리 테스트", "단어 10문항(오늘 단어와 지난 날 단어에서 무작위), 문법 " + nG + "문항, 듣기 " + nL + "문항" + (d.order ? ", 낱말 놓기 " + Math.min(ORDER_N, d.order.length) + "문항" : "") + (nR ? ", 독해 " + nR + "문항" : "") + ". 문법·듣기·독해는 학습 화면에 나오지 않은 새 문장입니다. 읽기 도움은 보이지 않습니다.", prog(lang, d.day).review, function () {
+      runQuiz(pane, make(), { make: make, next: function () { return nextBtn(lang, d.day, "review"); }, onDone: function (s, n, log) { prog(lang, d.day).review = { s: s, n: n, t: Date.now(), log: log }; saveProg(); } });
     });
   }
 
@@ -1332,7 +1472,7 @@
   // 발음 화면: 위 탭(한 번에 한 주제) → 요점(한국어 + English) → 차트(누르면 소리 + 아래 설명) → 영상(페이지 안 재생) → 퀴즈
   function viewSound(lang) {
     var L = LBY[lang], S = soundPack(lang), hp = L.helper.modes.length - 1;
-    var h = '<nav class="crumb"><a href="#/">처음</a> / <a href="#/' + lang + '">' + esc(L.ko) + "</a> / <span>발음 연습</span></nav>";
+    var h = subHead(L, S.title, esc(S.sub));
     if (!S) { $app.innerHTML = h + '<p class="empty">이 언어의 발음 연습은 아직 없습니다.</p>'; return; }
     var DR = drillData(lang), CELLS = [], QUIZ = {}, tabs = S.tabs.concat([S.drill]);
     var cur = load("fl_sndtab_" + lang, tabs[0].id); if (!tabs.some(function (t) { return t.id === cur; })) cur = tabs[0].id;
@@ -1404,7 +1544,7 @@
         '<dl class="sd-tips"><dt>한국어</dt><dd>' + K(ko || "", lang) + '</dd><dt>English</dt><dd lang="en">' + esc(en || "") + "</dd></dl>" +
         '<div class="sd-btns">' + spk(c.t, lang, "F") + repBtn(c.t, lang) + vbtn + "</div>";
     }
-    h += '<article class="sound"><h1>' + esc(S.title) + '</h1><p class="sub">' + esc(S.sub) + "</p>" +
+    h += '<article class="sound">' +
       '<nav class="snd-tabs" role="tablist">' + tabs.map(function (t) { return '<button type="button" role="tab" data-tab="' + t.id + '"' + (t.id === cur ? ' aria-selected="true"' : "") + ">" + esc(t.label) + "</button>"; }).join("") + "</nav>";
     tabs.forEach(function (tab) {
       var isDrill = tab === S.drill;
@@ -1509,7 +1649,7 @@
   function caseLearnDay(L, i) { var d = (L.cases[i].learn || []).map(function (x) { return x.day; }); return d.length ? Math.min.apply(null, d) : null; }
   function viewCases(lang) {
     var L = LBY[lang], C = L.casebook, hp = L.helper.modes.length - 1;
-    var h = '<nav class="crumb"><a href="#/">처음</a> / <a href="#/' + lang + '">' + esc(L.ko) + "</a> / <span>격 변화</span></nav>";
+    var h = subHead(L, C.title);
     if (!C) { $app.innerHTML = h + '<p class="empty">이 언어에는 격 변화 정리가 없습니다.</p>'; return; }
     var tabs = [{ id: "all", label: "한눈에" }].concat(C.cases.map(function (c) { return { id: c.id, label: c.n }; }), [{ id: "mine", label: "내 단어" }, { id: "drill", label: "연습" }]);
     var cur = load("fl_casetab_" + lang, "all"); if (!tabs.some(function (t) { return t.id === cur; })) cur = "all";
@@ -1581,7 +1721,7 @@
       }
       return qs;
     }
-    h += '<article class="sound casepage"><h1>' + esc(C.title) + "</h1>" +
+    h += '<article class="sound casepage">' +
       '<nav class="snd-tabs" role="tablist">' + tabs.map(function (t) { return '<button type="button" role="tab" data-ctab="' + t.id + '"' + (t.id === cur ? ' aria-selected="true"' : "") + ">" + esc(t.label) + "</button>"; }).join("") + "</nav>";
     tabs.forEach(function (t) {
       var body = t.id === "all" ? paneAll() : t.id === "mine" ? paneMine() : t.id === "drill" ? '<p class="sub">배운 단어로 빈칸 문제를 만듭니다. 문장마다 어느 격이 필요한지 생각하며 고르십시오.</p><div class="cs-quiz"></div>' : paneCase(C.cases.filter(function (c) { return c.id === t.id; })[0], C.cases.findIndex(function (c) { return c.id === t.id; }));
@@ -1614,7 +1754,7 @@
   function sayAt(text, lang) { SAY.push({ t: text, v: "F", lang: lang }); return ' data-say="' + (SAY.length - 1) + '"'; }
   function viewVerbs(lang, want) {
     var L = LBY[lang], VB = L.verbbook, CJ = L.conj, hp = L.helper.modes.length - 1;
-    var h = '<nav class="crumb"><a href="#/">처음</a> / <a href="#/' + lang + '">' + esc(L.ko) + "</a> / <span>동사 활용</span></nav>";
+    var h = subHead(L, VB.title);
     if (!VB) { $app.innerHTML = h + '<p class="empty">이 언어에는 동사 활용 정리가 없습니다.</p>'; return; }
     var tabs = [{ id: "all", label: "한눈에" }].concat(VB.tabs.map(function (t) { return { id: t.id, label: t.label }; }), [{ id: "mine", label: "내 동사" }, { id: "drill", label: "연습" }]);
     function okTab(id) { return tabs.some(function (t) { return t.id === id; }); }
@@ -1743,7 +1883,7 @@
       }
       return qs;
     }
-    h += '<article class="sound casepage verbpage"><h1>' + esc(VB.title) + "</h1>" +
+    h += '<article class="sound casepage verbpage">' +
       '<nav class="snd-tabs" role="tablist">' + tabs.map(function (t) { return '<button type="button" role="tab" data-vtab="' + t.id + '"' + (t.id === cur ? ' aria-selected="true"' : "") + ">" + esc(t.label) + "</button>"; }).join("") + "</nav>";
     tabs.forEach(function (t) {
       var body = t.id === "all" ? paneAll() : t.id === "mine" ? paneMine() : t.id === "drill" ? '<p class="sub">배운 동사로 빈칸 문제를 만듭니다. 주어가 누구인지, 언제 일인지 보고 고르십시오.</p><div class="cs-quiz"></div>' : paneTab(TAB[t.id]);
@@ -1797,21 +1937,8 @@
     if (cur === "drill") startDrill();
   }
 
-  // ----- 기초 과정 (중국어·러시아어, data/<lang>/basic.js, 2026-12-23) -----
-  // 교재처럼 한 과를 차례로: 소리·글자 → 단어 → 문형 → 말하기 → 대화 → 확인. 주소 #/<lang>/b/<과>/<단계>
-  // 기록: PROG["<lang>-b<과>"] = { <단계>: {t}, quiz: {s,n,t,log}, done: {t} }, 복습 카드: PROG["<lang>-srs"][열쇠] = { b: 단계, d: 볼 날(일 번호), t }
-  function courseOf(lang) { var c = (window.FL_COURSES || []).filter(function (x) { return x.lang === lang; })[0]; return c ? FL.course(c) : null; }
-  function bRec(lang, no) { return PROG[lang + "-b" + no] || {}; }
-  function bDone(lang, no) { return !!bRec(lang, no).done; }
-  function bMark(lang, no, k) { var r = prog(lang, "b" + no); if (!r[k]) { r[k] = { t: Date.now() }; saveProg(); } }
-  function bNext(lang) { var c = courseOf(lang); return c ? c.lessons.filter(function (l) { return !bDone(lang, l.no); })[0] || null : null; }
-  var BSTEP = { sound: "소리", words: "단어", pattern: "문형", say: "말하기", talk: "대화", quiz: "확인" };
-  function bSteps(l) { return Object.keys(BSTEP).filter(function (k) { return k !== "sound" || l.snd || l.letters; }); }
-  function bStepName(l, k) { return k === "sound" && l.letters ? "글자" : k === "say" && l.read ? "읽기" : BSTEP[k]; }
-
   // 간격 복습: 맞히면 1 → 3 → 7 → 14 → 30 → 60일 뒤, 못 하면 다음 날로 돌아온다
   var SRS_IV = [1, 3, 7, 14, 30, 60], SRS_MAX = 20;
-  function dayNo() { var d = new Date(); return Math.floor((d.getTime() - d.getTimezoneOffset() * 60000) / 86400000); }
   function srsKey(ty, t) { return ty + ":" + FL.plain(t).toLowerCase(); }
   function srsAdd(lang, keys, b) {
     var S = prog(lang, "srs"), n = 0;
@@ -1823,15 +1950,14 @@
     var b = ok ? Math.min(c.b + 1, SRS_IV.length - 1) : 0;
     S[k] = { b: b, d: dayNo() + SRS_IV[b], t: Date.now() }; saveProg();
   }
-  function wFront(w) { return w.m + (w.n ? " (" + w.n + ")" : ""); }
+  function wFront(w) { return w.m + (w.note && w.note.length < 14 ? " (" + w.note + ")" : ""); }
   function wCard(w) { return { key: srsKey("w", w.w), t: w.w, say: w.say, k: wFront(w) }; }
   function sCard(x) { return { key: srsKey("s", x.t), t: x.t, k: x.k }; }
   function srsDue(lang) {
-    var c = courseOf(lang), S = PROG[lang + "-srs"]; if (!S) return [];
+    var S = PROG[lang + "-srs"]; if (!S) return [];
     var today = dayNo(), r = [], seen = {};
     function take(x) { if (S[x.key] && S[x.key].d <= today && !seen[x.key]) { seen[x.key] = 1; x.d = S[x.key].d; r.push(x); } }
-    if (c) c.lessons.forEach(function (l) { l.w.map(wCard).concat(l.read ? [] : l.say.map(sCard)).forEach(take); });
-    days(lang).forEach(function (d) { d.words.map(wCard).forEach(take); });   // 회화 과정 단어는 단어 테스트를 마치면 들어온다
+    days(lang).forEach(function (d) { d.words.map(wCard).concat(d.say && !d.readAloud ? d.say.map(sCard) : []).forEach(take); });   // 단어는 단어 테스트, 문장은 말하기를 마치면 들어온다
     return r.sort(function (a, b) { return a.d - b.d; });
   }
 
@@ -1873,109 +1999,19 @@
 
   function viewSrs(lang) {
     var L = LBY[lang], due = srsDue(lang);
-    $app.innerHTML = '<nav class="crumb"><a href="#/">처음</a> / <a href="#/' + lang + '">' + esc(L.ko) + '</a> / <span>복습</span></nav><section class="hero small"><h1>복습</h1></section><div id="pane"></div>';
+    $app.innerHTML = subHead(L, "복습") + '<div id="pane"></div>';
     var pane = document.getElementById("pane");
     if (!due.length) { pane.innerHTML = '<p class="empty">오늘 복습할 카드가 없습니다.</p><div class="row-actions"><a class="btn" href="#/' + lang + '">' + esc(L.ko) + "</a></div>"; return; }
     var now = due.slice(0, SRS_MAX);
     runCards(pane, lang, shuffle(now), { grade: true, onDone: function (miss) {
-      var left = srsDue(lang).length, nx = bNext(lang);
+      var left = srsDue(lang).length, nx = nextOf(lang);
       pane.innerHTML = '<div class="card end"><h2>복습을 마쳤습니다</h2><p class="sub">' + now.length + "장 가운데 " + (now.length - miss) + "장을 한 번에 말했습니다.</p>" +
-        '<div class="row-actions">' + (left ? '<button type="button" class="btn" id="more">' + left + "장 더 하기</button>" : "") + (nx ? '<a class="btn' + (left ? " ghost" : "") + '" href="#/' + lang + "/b/" + nx.no + '">' + nx.no + "과 공부하기</a>" : "") + "</div></div>";
+        '<div class="row-actions">' + (left ? '<button type="button" class="btn" id="more">' + left + "장 더 하기</button>" : "") + (nx ? '<a class="btn' + (left ? " ghost" : "") + '" href="' + nextHref(lang) + '">' + esc(nx) + " 공부하기</a>" : "") + "</div></div>";
       var m = document.getElementById("more"); if (m) m.onclick = route;
     } });
   }
 
-  function viewLesson(lang, no, step) {
-    var L = LBY[lang], c = courseOf(lang), l = c && c.lessons.filter(function (x) { return x.no === no; })[0];
-    if (!l) { $app.innerHTML = '<p class="sub">없는 과입니다. <a href="#/' + lang + '">돌아가기</a></p>'; return; }
-    var st = bSteps(l), r = bRec(lang, no);
-    if (st.indexOf(step) < 0) step = st.filter(function (k) { return !r[k]; })[0] || st[0];
-    var h = '<nav class="crumb"><a href="#/">처음</a> / <a href="#/' + lang + '">' + esc(L.ko) + "</a> / <span>기초 " + no + "과</span></nav>" +
-      '<header class="ls-hd"><h1>' + no + "과 " + esc(l.t) + '</h1><p class="ls-c">' + T(l.c, lang) + '</p><p class="sub">' + esc(l.goal) + "</p></header>" +
-      '<nav class="steps">' + st.map(function (k) { return '<a href="#/' + lang + "/b/" + no + "/" + k + '" class="' + (k === step ? "on" : "") + (r[k] ? " done" : "") + '"' + (k === step ? ' aria-current="step"' : "") + ">" + bStepName(l, k) + "</a>"; }).join("") + '</nav><div id="pane"></div>';
-    $app.innerHTML = h;
-    var pane = document.getElementById("pane"), nx = st[st.indexOf(step) + 1];
-    function next() { bMark(lang, no, step); go("#/" + lang + "/b/" + no + "/" + nx); }
-    var foot = nx ? '<div class="ls-next"><button type="button" class="btn" id="nextStep">다음: ' + bStepName(l, nx) + "</button></div>" : "";
-    ({ sound: bSound, words: bWords, pattern: bPattern, say: bSay, talk: bTalk, quiz: bQuiz })[step](pane, l, lang, foot, next, c);
-    var nb = document.getElementById("nextStep"); if (nb) nb.onclick = next;
-  }
-  function bSound(pane, l, lang, foot, next, c) {
-    var h = "", hp = lang === "ru" ? 1 : 0;   // 러시아어는 강세를 보인다
-    if (l.letters) {
-      var pool = []; c.lessons.forEach(function (x) { if (x.no <= l.no) pool = x.w.concat(pool); });
-      h += '<table class="lt"><tbody>' + l.letters.map(function (x) {
-        var ch = x.l.split(" ")[1], ex = pool.filter(function (w) { return FL.plain(w.w).toLowerCase().indexOf(ch) >= 0; })[0];
-        return '<tr><th lang="ru">' + esc(x.l) + '</th><td class="lt-r">' + esc(x.r) + "</td><td>" + esc(x.k) + '</td><td class="lt-x">' + (ex ? T(ex.w, lang) + spk(ex.w, lang, "F") : "") + "</td></tr>";
-      }).join("") + "</tbody></table>";
-    }
-    if (l.snd) {
-      h += '<section class="ls-sec"><h2>' + esc(l.snd.h) + "</h2>" + l.snd.ko.split("\n").map(function (p) { return "<p>" + K(p, lang, hp) + "</p>"; }).join("");
-      if (l.snd.x.length) h += '<ul class="bl">' + l.snd.x.map(function (x) { return '<li data-line><span class="bl-t">' + T(x.t, lang, hp) + ' <span class="bl-r">' + esc(x.r) + '</span></span><span class="bl-k">' + esc(x.k) + "</span>" + spk(x.t, lang, "F") + repBtn(x.t, lang) + "</li>"; }).join("") + "</ul>";
-      h += "</section>";
-    }
-    pane.innerHTML = h + '<p class="hint">듣고 바로 소리 내어 따라 합니다. 더 연습하려면 <a href="#/' + lang + '/sound">발음 연습</a>으로 갑니다.</p>' + foot;
-    pane.addEventListener("click", function (e) {   // 느리게 3번
-      var b = e.target.closest("[data-rep]"); if (!b) return;
-      var s = SAY[+b.getAttribute("data-rep")]; stopAudio(); var my = ++seqId; markPlaying(b);
-      (function rep(i) { if (my !== seqId) return; if (i > 2) { markPlaying(null); return; } playOne(s.t, s.lang, s.v, 0.7).then(function () { setTimeout(function () { rep(i + 1); }, 450); }); })(0);
-    });
-  }
-  function bWords(pane, l, lang, foot) {
-    pane.innerHTML = '<div class="row-actions"><button type="button" class="btn ghost sm" id="playAll" data-list=".bl li" data-all="모두 듣기">' + ICON.play + ' <span class="pa-l">모두 듣기</span></button><button type="button" class="btn ghost sm" id="hideW">가리고 말해 보기</button></div><div id="wbox"><ul class="bl">' +
-      l.w.map(function (w, i) { return '<li id="bw' + i + '"><span class="bl-t">' + T(w.w, lang) + '</span><span class="bl-k">' + K(w.m, lang, 0) + (w.n ? '<small>' + K(w.n, lang, 0) + "</small>" : "") + "</span>" + spk(w.w, lang, "F") + "</li>"; }).join("") + "</ul></div>" + foot;
-    srsAdd(lang, l.w.map(function (w) { return wCard(w).key; }));
-    var pa = pane.querySelector("#playAll");
-    pa.onclick = function () { playSeq(l.w.map(function (w, i) { return { t: w.w, v: "F", el: document.getElementById("bw" + i) }; }), lang, 0); };
-    pane.querySelector("#hideW").onclick = function () { pane.querySelector(".row-actions").hidden = true; runCards(pane.querySelector("#wbox"), lang, shuffle(l.w.map(wCard)), { onDone: rerender }); };
-  }
-  function bPattern(pane, l, lang, foot) {
-    pane.innerHTML = l.g.map(function (g) {
-      return '<section class="ls-sec"><h2>' + K(g.p, lang, 0) + '</h2><p class="g-m">' + esc(g.m) + '</p><ul class="bl">' +
-        g.ex.map(function (x) { return '<li><span class="bl-t">' + T(x.t, lang) + '</span><span class="bl-k">' + esc(x.k) + "</span>" + spk(x.t, lang, "F") + "</li>"; }).join("") + "</ul><p>" + K(g.e, lang, 0) + "</p></section>";
-    }).join("") + foot;
-  }
-  function bSay(pane, l, lang, foot, next) {
-    pane.innerHTML = '<p class="hint">' + (l.read ? "발음 표시 없이 소리 내어 읽고 답을 확인합니다." : "뜻을 보고 소리 내어 말한 뒤 답을 확인합니다. 막히면 '다시'를 누릅니다.") + '</p><div id="cbox"></div>' + foot;
-    runCards(pane.querySelector("#cbox"), lang, l.say.map(sCard), { read: l.read, onDone: function (miss) {
-      bMark(lang, l.no, "say"); if (!l.read) srsAdd(lang, l.say.map(function (x) { return sCard(x).key; }));
-      pane.querySelector("#cbox").innerHTML = '<div class="card end"><h2>' + l.say.length + "개 가운데 " + (l.say.length - miss) + '개를 한 번에 ' + (l.read ? "읽었습니다" : "말했습니다") + '</h2><div class="row-actions"><button type="button" class="btn ghost" id="sayAgain">한 번 더</button></div></div>';
-      pane.querySelector("#sayAgain").onclick = rerender;
-    } });
-  }
-  function bTalk(pane, l, lang, foot) {
-    var d = l.d, ids = Object.keys(d.cast), mode = "listen", me = null, run = 0;
-    pane.innerHTML = '<p class="sub">' + esc(d.sc) + '</p><div class="seg" role="group"><button type="button" data-m="listen">듣기만</button><button type="button" data-m="read">보며 듣기</button>' +
-      ids.map(function (id) { return '<button type="button" data-m="' + id + '">' + esc(d.cast[id].ko) + " 역할</button>"; }).join("") + '</div><div class="row-actions"><button type="button" class="btn sm" id="tkGo">' + ICON.play + ' <span>시작</span></button></div><p class="hint" id="tkHint"></p><ol class="tk">' +
-      d.l.map(function (x, i) { return '<li id="tk' + i + '" class="' + (x.s === ids[0] ? "a" : "b") + '"><span class="tk-n">' + esc(d.cast[x.s].ko) + '</span><div class="tk-b"><div class="tk-t">' + T(x.t, lang) + '</div><div class="tk-k">' + esc(x.k) + "</div></div>" + spk(x.t, lang, d.cast[x.s].voice) + '<button type="button" class="btn sm tk-me" hidden>말했음</button></li>'; }).join("") + "</ol>" + foot;
-    var ol = pane.querySelector(".tk"), hint = pane.querySelector("#tkHint");
-    function set(m) {
-      run++; stopAudio(); mode = m; me = d.cast[m] ? m : null;
-      pane.querySelectorAll(".seg button").forEach(function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-m") === m); });
-      ol.className = "tk " + (me ? "role" : m);
-      ol.querySelectorAll("li").forEach(function (li, i) { li.classList.toggle("mine", d.l[i].s === me); li.classList.remove("shown", "turn"); li.querySelector(".tk-me").hidden = true; });
-      hint.textContent = me ? "내 차례가 오면 뜻을 보고 말한 뒤 '말했음'을 누릅니다." : m === "listen" ? "글자를 보지 않고 먼저 두 번 듣습니다." : "한 줄씩 따라 말합니다.";
-    }
-    function play() {
-      if (!me) { playSeq(d.l.map(function (x, i) { return { t: x.t, v: d.cast[x.s].voice, el: document.getElementById("tk" + i), who: d.cast[x.s].ko }; }), lang, 0); return; }
-      set(me); var my = run;
-      (function step(i) {
-        if (my !== run || !document.body.contains(ol)) return;
-        if (i >= d.l.length) { markPlaying(null); return; }
-        var li = document.getElementById("tk" + i), x = d.l[i];
-        function say() { stopAudio(); markPlaying(li); playOne(x.t, lang, d.cast[x.s].voice).then(function () { setTimeout(function () { step(i + 1); }, 350); }); }
-        plFollow(li);
-        if (x.s !== me) return say();
-        var b = li.querySelector(".tk-me"); li.classList.add("turn"); b.hidden = false;
-        b.onclick = function () { b.hidden = true; li.classList.remove("turn"); li.classList.add("shown"); say(); };
-      })(0);
-    }
-    pane.querySelectorAll(".seg button").forEach(function (b) { b.onclick = function () { set(b.getAttribute("data-m")); }; });
-    pane.querySelector("#tkGo").onclick = play;
-    set("listen");
-  }
-
-  // 확인 문제: 단어(듣기·뜻·성조) + 앞 과 단어 + 처음 보는 문장(듣고 뜻, 낱말 놓기) + 러시아어 받아쓰기
+  // 낱말 놓기: 처음 보는 문장을 듣거나 뜻을 보고 낱말을 차례로 놓는다(정리 테스트)
   function bare(tok) { return FL.plain(tok).replace(/[，。？！、,.?!:;—«»]/g, "").trim(); }
   var ZH_TIME = /^(今天|明天|昨天|现在|早上|晚上|上午|下午|星期天)$/, ZH_CLOCK = /^(今天|明天|昨天|现在|早上|晚上|上午|下午|星期天|点|半|几|两|[一二三四五六七八九十]+)$/;
   function orderAlts(toks, lang) {   // 중국어는 시간 말을 주어 앞에 둬도 맞다
@@ -1986,81 +2022,22 @@
     if (i === 0 && toks[j]) r.push([toks[j]].concat(toks.slice(0, j), toks.slice(j + 1)).join(" "));
     return r;
   }
-  function bAfter(t, k, lang) { return '<div class="qa-word">' + T(t, lang, LBY[lang].helper.modes.length - 1) + spk(t, lang, "F") + '<div class="qa-mean">' + esc(k) + "</div></div>"; }
-  function bTileQ(x, l, lang, c) {
-    var toks = x.tok.map(bare).filter(Boolean), known = {};
-    c.lessons.forEach(function (y) { y.w.forEach(function (w) { known[FL.plain(w.w)] = 1; }); });
-    c.names.forEach(function (n) { known[FL.plain(n)] = 1; });
+  function saidBox(t, k, lang) { return '<div class="qa-word">' + T(t, lang, LBY[lang].helper.modes.length - 1) + spk(t, lang, "F") + '<div class="qa-mean">' + esc(k) + "</div></div>"; }
+  function tileQ(x, d, lang) {
+    var toks = x.tok.split(" ").map(bare).filter(Boolean), known = {};
+    allWords(lang, d.day).forEach(function (y) { known[FL.plain(y.w.w)] = 1; });
+    days(lang).forEach(function (y) { (y.known || []).forEach(function (n) { known[FL.plain(n)] = 1; }); });
     if (lang === "ru") toks = toks.map(function (t) { return known[t] || /^(Москв|Сеул)/.test(t) ? t : t.charAt(0).toLowerCase() + t.slice(1); });   // 첫 낱말의 대문자가 순서를 알려 주지 않게
     var hear = lang === "ru" || toks.length < 4 || /[，、]|和|还是/.test(x.t), extra = [];   // 어순이 하나로 정해지지 않는 문장은 들려준다
     if (hear) {
       var snd = {}; toks.forEach(function (t) { snd[soundOf({ w: t }, lang)] = 1; });
-      extra = shuffle(l.w.filter(function (w) { return !/ /.test(w.w); })).filter(function (w) { return !snd[soundOf(w, lang)]; }).slice(0, 2).map(function (w) { return FL.plain(w.w); });
+      extra = shuffle(d.words.filter(function (w) { return !/ /.test(w.w); })).filter(function (w) { return !snd[soundOf(w, lang)]; }).slice(0, 2).map(function (w) { return FL.plain(w.w); });
     }
     return { lang: lang, ko: 1, instr: hear ? "듣고 낱말을 차례로 놓으십시오." : "뜻에 맞게 낱말을 차례로 놓으십시오.",
       prompt: hear ? '<div class="q-listen">' + spk(x.t, lang, "F", "big") + "</div>" : '<div class="q-mean">' + esc(x.k) + "</div>", listen: hear ? { t: x.t } : null,
-      tiles: toks.concat(extra), sol: orderAlts(toks, lang), sep: " ", opts: [], answer: 0, ans: T(x.t, lang, 0), after: bAfter(x.t, x.k, lang), autoSay: { t: x.t, v: "F" }, ty: "order", key: srsKey("q", x.t) };
+      tiles: toks.concat(extra), sol: orderAlts(toks, lang), sep: " ", opts: [], answer: 0, ans: T(x.t, lang, 0), after: saidBox(x.t, x.k, lang), autoSay: { t: x.t, v: "F" }, ty: "order", key: srsKey("q", x.t) };
   }
-  function bWordQ(w, lang, type, pool) {
-    var q = { lang: lang, ko: 1, answer: 0, ty: type, key: "w:" + FL.plain(w.w), srs: srsKey("w", w.w), after: bAfter(w.w, wFront(w), lang), autoSay: { t: w.w, v: "F" } };
-    var snd = soundOf(w, lang), oth = pool.filter(function (x) { return x.w !== w.w && x.m !== w.m && soundOf(x, lang) !== snd; });
-    function script(list) { return [w].concat(list).map(function (x) { return T(x.w, lang, 0); }); }
-    if (type === "tone") {
-      var sy = zhSyl(w.w), right = sy.join(" ");
-      q.instr = "성조가 맞는 병음을 고르십시오."; q.prompt = '<div class="q-word">' + T(w.w, lang, 0) + "</div>";
-      q.opts = [right].concat(distract(right, zhVariants(sy), 3)).map(function (x) { return '<span lang="zh-CN">' + esc(x) + "</span>"; });
-      if (q.opts.length < 3) return bWordQ(w, lang, "rev", pool);
-    } else if (type === "spell") {
-      var ch = Array.from(FL.plain(w.w));
-      q.instr = "듣고 글자를 차례로 놓으십시오."; q.prompt = '<div class="q-listen">' + spk(w.w, lang, "F", "big") + "</div>"; q.listen = { t: w.w };
-      q.tiles = ch.concat(pick("аоеинтрсквмл".split("").filter(function (x) { return ch.indexOf(x) < 0; }), 2)); q.sol = [ch.join("")]; q.sep = ""; q.opts = []; q.ans = T(w.w, lang, 0);
-    } else if (type === "hear") {
-      q.instr = "듣고 알맞은 낱말을 고르십시오."; q.prompt = '<div class="q-listen">' + spk(w.w, lang, "F", "big") + "</div>"; q.listen = { t: w.w };
-      q.opts = script(oth.map(function (x) { return { x: x, s: soundSim(snd, soundOf(x, lang)) + Math.random() * 0.2 }; }).sort(function (a, b) { return b.s - a.s; }).slice(0, 3).map(function (y) { return y.x; }));
-    } else {
-      q.instr = "뜻에 맞는 낱말을 고르십시오."; q.prompt = '<div class="q-mean">' + esc(wFront(w)) + "</div>"; q.opts = script(pick(oth, 3));
-    }
-    return q;
-  }
-  function bListenQ(x, l, lang) {
-    var o = [x.k].concat(l.q.concat(l.say).map(function (y) { return y.k; }).filter(function (k, i, a) { return k !== x.k && a.indexOf(k) === i; })
-      .sort(function (a, b) { return Math.abs(a.length - x.k.length) - Math.abs(b.length - x.k.length); }).slice(0, 3));
-    return { lang: lang, ko: 1, instr: "듣고 알맞은 뜻을 고르십시오.", prompt: '<div class="q-listen">' + spk(x.t, lang, "F", "big") + "</div>", listen: { t: x.t }, opts: o.map(esc), answer: 0, after: bAfter(x.t, x.k, lang), ty: "listen-s", key: srsKey("q", x.t) };
-  }
-  function makeBQ(l, lang, c) {
-    var all = [], prev = [];
-    c.lessons.forEach(function (x) { if (x.no <= l.no) all = all.concat(x.w); if (x.no < l.no) prev = prev.concat(x.w); });
-    var ws = shuffle(l.w), qs = [bWordQ(ws[0], lang, "hear", all), bWordQ(ws[1], lang, "hear", all), bWordQ(ws[2], lang, "rev", all), bWordQ(ws[3], lang, "rev", all)];
-    if (lang === "zh") qs.push(bWordQ(ws[4], lang, "tone", all));
-    else ws.filter(function (w) { return /^[а-яё]{3,8}$/i.test(FL.plain(w.w)); }).slice(0, 2).forEach(function (w) { qs.push(bWordQ(w, lang, "spell", all)); });
-    pick(prev, 2).forEach(function (w) { qs.push(bWordQ(w, lang, "rev", all)); });
-    var ss = shuffle(l.q), half = Math.ceil(ss.length / 2);
-    return qs.concat(ss.map(function (x, i) { return i < half ? bTileQ(x, l, lang, c) : bListenQ(x, l, lang); }));
-  }
-  function bQuiz(pane, l, lang, foot, next, c) {
-    var r = bRec(lang, l.no), nx = c.lessons.filter(function (x) { return x.no > l.no; })[0];
-    function make() { return makeBQ(l, lang, c); }
-    var n = make().length;
-    pane.innerHTML = '<div class="start"><h2>확인 ' + n + '문항</h2><p class="sub">80%를 맞히면 이 과를 마칩니다. 이미 아는 과는 여기서 바로 풀고 넘어가도 됩니다.</p>' + (r.quiz ? '<p class="last">지난 기록: ' + r.quiz.s + " / " + r.quiz.n + "</p>" : "") + '<button type="button" class="btn" id="startQ">시작</button></div>';
-    pane.querySelector("#startQ").onclick = function () {
-      runQuiz(pane, make(), { make: make, onDone: function (s, n, log) {
-        var rec = prog(lang, "b" + l.no), t = Date.now(), skip = !rec.say;
-        rec.quiz = { s: s, n: n, t: t, log: log };
-        if (s / n >= 0.8) {
-          if (!rec.done) rec.done = { t: t };
-          srsAdd(lang, l.w.map(function (w) { return wCard(w).key; }).concat(l.read ? [] : l.say.map(function (x) { return sCard(x).key; })), skip ? 1 : 0);   // 건너뛴 과는 사흘 뒤 복습부터
-        }
-        log.forEach(function (x) { if (!x.ok && x.k.indexOf("w:") === 0) srsGrade(lang, "w:" + x.k.slice(2).toLowerCase(), false); });
-        saveProg();
-      }, summary: function (log) {
-        var ok = log.filter(function (x) { return x.ok; }).length / log.length >= 0.8;
-        return '<p class="r-msg">' + (ok ? l.no + "과를 마쳤습니다. 배운 말은 복습에 나옵니다." : "아직 80%가 안 됩니다. 말하기를 한 번 더 한 뒤 다시 풉니다.") + '</p><div class="row-actions">' +
-          (ok ? (nx ? '<a class="btn" href="#/' + lang + "/b/" + nx.no + '">' + nx.no + "과 " + esc(nx.t) + "</a>" : '<a class="btn" href="#/' + lang + '">회화 과정으로</a>') : '<a class="btn" href="#/' + lang + "/b/" + l.no + '/say">' + bStepName(l, "say") + "</a>") + "</div>";
-      } });
-    };
-  }
-
-  if (location.protocol === "file:") window.__q = function () {   // 점검 도구(basic_test.cjs)용: 지금 문제의 정답
+  if (location.protocol === "file:") window.__q = function () {   // 점검 도구(day_test.cjs)용: 지금 문제의 정답
     var q = QZ.qs[QZ.i]; return { key: q.key, tiles: q.tiles, answer: q.answer, solT: q.sol ? (q.sep ? q.sol[0].split(q.sep) : Array.from(q.sol[0])) : null };
   };
   // 낱말·글자 놓기(확인 문제). 아래 조각을 누르면 위로, 위 조각을 누르면 되돌아간다
@@ -2081,7 +2058,7 @@
   }
 
   // ----- 인쇄물(문제지·단어장·쓰기 연습) PDF: print.js를 처음 열 때 불러온다 -----
-  window.FL_APP = { esc: esc, body: renderBody, segs: segs, K: K, LBY: LBY, days: days, courseOf: courseOf, bNext: bNext, load: load, save: save };
+  window.FL_APP = { esc: esc, body: renderBody, segs: segs, K: K, LBY: LBY, days: days, load: load, save: save };
   function viewPrint(lang) {
     if (window.FL_PRINT) return window.FL_PRINT.view(lang);
     $app.innerHTML = '<p class="sub">불러오는 중…</p>';
@@ -2093,18 +2070,18 @@
   // ----- 5일 리포트 (종합 점검 결과 정리 + 다음 5일 계획, data/<lang>/rNN.js) -----
   function reportsOf(lang) { return (window.FL_REPORTS || []).filter(function (r) { return r.lang === lang; }).sort(function (a, b) { return a.no - b.no; }); }
   function reportLink(lang, r) {
-    return '<a class="report-link" href="#/' + lang + "/report/" + r.no + '"><span class="rl-t">리포트 ' + r.no + " · Day " + r.from + "–" + r.to + '</span><span class="rl-s">' + esc(r.sub || "") + "</span></a>";
+    return '<a class="report-link" href="#/' + lang + "/report/" + r.no + '"><span class="rl-t">리포트 ' + r.no + '</span><span class="rl-s">' + esc(r.sub || "") + "</span></a>";
   }
   function viewReport(lang, no) {
     var L = LBY[lang], r = reportsOf(lang).filter(function (x) { return x.no === no; })[0];
-    var h = '<nav class="crumb"><a href="#/">처음</a> / <a href="#/' + lang + '">' + esc(L.ko) + "</a> / <span>리포트 " + no + "</span></nav>";
+    var h = subHead(L, r ? r.title : "리포트 " + no, r ? "Day " + r.from + "–" + r.to + ", " + esc(r.date) + " 작성" : "");
     if (!r) { $app.innerHTML = h + '<p class="empty">없는 리포트입니다.</p>'; return; }
     function cell(x) { return K(String(x), lang); }
     function table(t) {
       return '<table class="rp-t"><thead><tr>' + t.head.map(function (x) { return "<th>" + esc(x) + "</th>"; }).join("") + "</tr></thead><tbody>" +
         t.rows.map(function (row) { return "<tr>" + row.map(function (x) { return "<td>" + cell(x) + "</td>"; }).join("") + "</tr>"; }).join("") + "</tbody></table>";
     }
-    h += '<article class="report"><h1>' + esc(r.title) + '</h1><p class="rp-meta">' + esc(L.ko) + " · Day " + r.from + "–" + r.to + " · " + esc(r.date) + " 작성</p>";
+    h += '<article class="report">';
     r.sections.forEach(function (sec) {
       h += "<section><h2>" + esc(sec.h) + "</h2>" + (sec.p || []).map(function (x) { return "<p>" + cell(x) + "</p>"; }).join("") +
         (sec.tables || []).map(table).join("") + (sec.after || []).map(function (x) { return "<p>" + cell(x) + "</p>"; }).join("") + "</section>";
@@ -2112,15 +2089,10 @@
     h += "</article>";
     $app.innerHTML = h;
   }
-  function checkCard(lang, c) {
-    var g = checkRec(lang, c.no), f = g && g.first;
-    return '<a class="day-card check-card" href="#/' + lang + "/check/" + c.no + '"><div class="day-head"><span class="day-no">점검 ' + c.no + '</span><span class="day-title">종합 점검 · Day ' + c.from + "–" + c.to + "</span></div>" +
-      '<div class="day-theme">' + (f ? "첫 응시 " + f.s + " / " + f.n + (g.t !== f.t ? " · 최근 " + g.s + " / " + g.n : "") : "Day " + c.from + "–" + c.to + "를 마친 뒤에 풉니다.") + "</div></a>";
-  }
   function viewCheck(lang, no) {
     var L = LBY[lang], c = checksOf(lang).filter(function (x) { return x.no === no; })[0];
-    var h = '<nav class="crumb"><a href="#/">처음</a> / <a href="#/' + lang + '">' + esc(L.ko) + "</a> / <span>종합 점검 " + no + "</span></nav>";
-    if (!c) { $app.innerHTML = h + '<p class="empty">없는 점검입니다.</p>'; return; }
+    var h = "";
+    if (!c) { $app.innerHTML = subHead(L, "종합 점검 " + no) + '<p class="empty">없는 점검입니다.</p>'; return; }
     var ds = days(lang).filter(function (d) { return d.day >= c.from && d.day <= c.to; });
     var per = lang === "ja" ? 5 : 4, nW = per * ds.length, nD = (c.listen ? c.listen.length : Math.min(3, ds.length)) + (c.talk ? c.talk.length : 0);
     function make() {
@@ -2142,11 +2114,11 @@
     }
     var g = checkRec(lang, no);
     var rp = reportsOf(lang).filter(function (x) { return x.no === no; })[0];
-    h += '<section class="hero small"><h1>종합 점검 ' + no + '</h1><p class="sub">Day ' + c.from + "–" + c.to + ' 전체를 한 번에 확인합니다.' + (rp ? ' <a href="#/' + lang + "/report/" + no + '">리포트 보기</a>' : "") + '</p></section><div id="ckPane"></div>';
+    h += subHead(L, "종합 점검 " + no, "Day " + c.from + "–" + c.to + " 전체를 한 번에 확인합니다." + (rp ? ' <a href="#/' + lang + "/report/" + no + '">리포트 보기</a>' : "")) + '<div id="ckPane"></div>';
     if (g && g.log) h += '<div class="ck-last"><h3>' + (g.first && g.t !== g.first.t ? "최근 결과" : "결과") + " (" + new Date(g.t).toLocaleDateString("ko-KR") + ")</h3>" + checkSummary(lang, g.log) + "</div>";
     $app.innerHTML = h;
     var pane = document.getElementById("ckPane");
-    startScreen(pane, "종합 점검 " + no,
+    startScreen(pane, "",
       "단어 " + nW + "문항(Day마다 " + per + "개씩 무작위), 문법 " + c.grammar.length + "문항, 듣기 " + nD + "문항, 독해 " + c.reading.qs.length + "문항. 문법·듣기·독해는 모두 처음 보는 새 문장입니다. 읽기 도움은 보이지 않습니다. 첫 응시 결과로 다음 5일의 난이도를 정하므로, 미리 복습하지 말고 지금 실력대로 풀어 주십시오.",
       g && g.n ? g : null, function () {
         var ck = document.querySelector(".ck-last"); if (ck) ck.remove();
@@ -2181,17 +2153,16 @@
   }
   // 알림에 넣을 '오늘 할 것'(언어마다 다음 Day 또는 종합 점검)을 Cache에 둔다 → sw.js가 알림을 띄울 때 읽는다
   function nextOf(lang) {
-    var ds = days(lang), cs = checksOf(lang), nb = bNext(lang);
-    if (nb) return "기초 " + nb.no + "과";
+    var ds = days(lang), cs = checksOf(lang);
     for (var i = 0; i < ds.length; i++) {
-      if (dayDone(lang, ds[i]) < 6) return "Day " + ds[i].day;
+      if (!dayFull(lang, ds[i])) return "Day " + ds[i].day;
       for (var j = 0; j < cs.length; j++) if (cs[j].to === ds[i].day && !(checkRec(lang, cs[j].no) || {}).first) return "종합 점검 " + cs[j].no;
     }
     return null;
   }
   function nextHref(lang) {
-    var nb = bNext(lang), m = String(nextOf(lang) || "").match(/^(Day|종합 점검) (\d+)$/);
-    return "#/" + lang + (nb ? "/b/" + nb.no : m ? (m[1] === "Day" ? "/" : "/check/") + m[2] : "");
+    var m = String(nextOf(lang) || "").match(/^(Day|종합 점검) (\d+)$/);
+    return "#/" + lang + (m ? (m[1] === "Day" ? "/" : "/check/") + m[2] : "");
   }
   function nextUpSave() {
     if (!window.caches || !/^https?:$/.test(location.protocol)) return;
@@ -2206,8 +2177,7 @@
     var L = LBY[lang], W = wrongOf(lang), items = [];
     days(lang).forEach(function (d) { d.words.forEach(function (w) { var k = wkey(d.day, w); if (W[k]) items.push({ w: w, day: d.day, n: W[k].n }); }); });
     items.sort(function (a, b) { return b.n - a.n; });
-    var h = '<nav class="crumb"><a href="#/">처음</a> / <a href="#/' + lang + '">' + esc(L.ko) + "</a> / <span>오답 노트</span></nav>" +
-      '<section class="hero small"><h1>오답 노트</h1><p class="sub">테스트에서 틀린 단어가 모입니다. 오답 테스트에서 두 번 맞히면 빠집니다.</p></section>';
+    var h = subHead(L, "오답 노트", "테스트에서 틀린 단어가 모입니다. 오답 테스트에서 두 번 맞히면 빠집니다.");
     if (!items.length) { $app.innerHTML = h + '<p class="empty">아직 틀린 단어가 없습니다.</p>'; return; }
     h += '<div class="row-actions"><button type="button" class="btn" id="wrongTest">오답 테스트 (' + Math.min(items.length, 20) + "문항)</button>" +
       '<button type="button" class="btn ghost" id="wrongClear">모두 지우기</button></div><div id="wq"></div><ol class="words">';

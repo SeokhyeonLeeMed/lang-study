@@ -28,7 +28,7 @@
     return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]).then(function (key) {
       return getBin("d.bin?v=" + meta.v).then(function (buf) { return decrypt(key, buf); }).then(gunzip).then(function (txt) {
         var d = JSON.parse(txt);
-        window.FL_LANGS = d.langs; window.FL_BANK = d.bank; window.FL_CHECKS = d.checks || []; window.FL_REPORTS = d.reports || []; window.FL_SOUNDS = d.sounds || []; window.FL_COURSES = d.courses || [];
+        window.FL_LANGS = d.langs; window.FL_BANK = d.bank; window.FL_CHECKS = d.checks || []; window.FL_REPORTS = d.reports || []; window.FL_SOUNDS = d.sounds || [];
         window.FL_VER = meta.v; window.FL_SYNC = meta.sync; window.FL_SB = sb; window.FL_USER = user;
         var cache = {};
         window.FL_AUDIO_URL = function (path) {
@@ -51,11 +51,11 @@
     });
   }
   function denied() {
-    app.innerHTML = '<div class="lock"><img class="logo big" src="icon-192.png" alt=""><h1>외국어 공부</h1><p class="sub">이 계정으로는 열 수 없습니다.</p><button class="btn" id="outBtn">다른 계정으로 로그인</button></div>';
+    app.innerHTML = '<div class="lock"><img class="logo big" src="logo.svg" alt=""><h1>외국어 공부</h1><p class="sub">이 계정으로는 열 수 없습니다.</p><button class="btn" id="outBtn">다른 계정으로 로그인</button></div>';
     document.getElementById("outBtn").onclick = function () { sb.auth.signOut().then(function () { form(); }); };
   }
   function form(msg) {
-    app.innerHTML = '<form class="lock" id="lockForm"><img class="logo big" src="icon-192.png" alt=""><h1>외국어 공부</h1><p class="sub">의대 퀴즈 사이트 계정으로 로그인합니다.</p>' +
+    app.innerHTML = '<form class="lock" id="lockForm"><img class="logo big" src="logo.svg" alt=""><h1>외국어 공부</h1><p class="sub">의대 퀴즈 사이트 계정으로 로그인합니다.</p>' +
       '<input type="text" id="lid" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="ID" required autofocus>' +
       '<input type="password" id="lpw" autocomplete="current-password" placeholder="비밀번호" required>' +
       '<button class="btn" type="submit">로그인</button>' + (msg ? '<p class="err">' + esc(msg) + "</p>" : "") + "</form>";

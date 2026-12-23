@@ -211,24 +211,7 @@
     return { w: e.w, pf: e.pf || null, pres: wp(e.pres, RU_P), fut: wp(e.fut, RU_P), past: wp(e.past, RU_G), imp: imp };
   }
 
-  // 기초 과정(data/<lang>/basic.js)의 줄여 쓴 글 → 화면·음성·검사가 함께 쓰는 꼴. "글|뜻", 중국어 문장은 낱말 사이 띄어쓰기를 뗀다
-  function course(c) {
-    if (c.ready) return c.ready;
-    function s(x) { var p = x.split("|"), tok = (c.lang === "zh" ? p[0].replace(/([，。？！、])(?=[^ ])/g, "$1 ") : p[0]).split(" "); return { t: c.lang === "zh" ? tok.join("") : p[0], k: p[1], tok: tok }; }
-    function w(x) { var p = x.split("|"); return { w: p[0], m: p[1], n: p[2] || "" }; }
-    var r = { lang: c.lang, names: c.names || [], lessons: c.lessons.map(function (l) {
-      var cast = {}; Object.keys(l.d.cast).forEach(function (k) { var v = l.d.cast[k]; cast[k] = { name: v[0], ko: v[1], voice: v[2] }; });
-      return { no: l.no, t: l.t, c: l.c, goal: l.goal, read: !!l.read, extra: (l.extra || []).map(w), f: l.f || [], w: l.w.map(w),
-        letters: l.letters ? l.letters.map(function (x) { var p = x.split("|"); return { l: p[0], r: p[1], k: p[2] }; }) : null,
-        snd: l.snd ? { h: l.snd.h, ko: l.snd.ko, x: l.snd.x.map(function (x) { var p = x.split("|"); return { t: p[0], r: p[1], k: p[2] }; }) } : null,
-        g: l.g.map(function (g) { return { p: g.p, m: g.m, e: g.e, ex: g.ex.map(s) }; }), say: l.say.map(s), q: l.q.map(s),
-        d: { sc: l.d.sc, cast: cast, l: l.d.l.map(function (x) { var i = x.indexOf("|"), y = s(x.slice(i + 1)); y.s = x.slice(0, i); return y; }) } };
-    }) };
-    try { Object.defineProperty(c, "ready", { value: r, enumerable: false }); } catch (e) {}
-    return r;
-  }
-
-  var API = { course: course,  plain: plain, speech: speech, sayKey: sayKey, ruRomanWord: ruRomanWord, ruRomanText: ruRomanText,
+  var API = { plain: plain, speech: speech, sayKey: sayKey, ruRomanWord: ruRomanWord, ruRomanText: ruRomanText,
     zhPinyin: zhPinyin, zhPinyinWord: zhPinyinWord, zhInit: zhInit, RUBY_RE: RUBY_RE, ACUTE: ACUTE, conjSays: conjSays };
   G.FL = API;
   if (typeof module !== "undefined" && module.exports) module.exports = API;

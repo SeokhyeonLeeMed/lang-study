@@ -20,15 +20,11 @@
 
   function gather(o) {   // 고른 범위 → 단어·문장·문법·독해
     var r = { words: [], sents: [], gram: [], read: [], letters: [] };
-    if (o.src === "b") A.courseOf(o.lang).lessons.forEach(function (l) {
-      if (l.no < o.from || l.no > o.to) return;
-      l.w.forEach(function (w) { r.words.push({ w: w.w, m: w.m + (w.n ? " (" + w.n + ")" : "") }); });
-      if (l.letters) r.letters = r.letters.concat(l.letters);
-      l.q.concat(l.say).forEach(function (x) { if (x.tok.length > 1) r.sents.push(x); });
-    });
-    else A.days(o.lang).forEach(function (d) {
+    A.days(o.lang).forEach(function (d) {
       if (d.day < o.from || d.day > o.to) return;
-      d.words.forEach(function (w) { r.words.push({ w: w.w, m: w.m }); });
+      d.words.forEach(function (w) { r.words.push({ w: w.w, m: w.m + (w.note && w.note.length < 14 ? " (" + w.note + ")" : "") }); });
+      if (d.letters) r.letters = r.letters.concat(d.letters);
+      (d.order || []).concat(d.say || []).forEach(function (x) { var k = x.tok.split(" "); if (k.length > 1) r.sents.push({ t: x.t, k: x.k, tok: k }); });
       d.grammar.forEach(function (g) { (g.quiz || []).forEach(function (q) { r.gram.push(q); }); });
       ((d.review || {}).grammar || []).forEach(function (q) { r.gram.push(q); });
       if (d.review && d.review.reading) r.read.push(d.review.reading);
@@ -36,7 +32,7 @@
     return r;
   }
   function head(o, sub) {
-    var L = A.LBY[o.lang], rg = o.src === "b" ? "기초 과정 " + o.from + (o.to > o.from ? "~" + o.to : "") + "과" : "회화 과정 Day " + o.from + (o.to > o.from ? "~" + o.to : "");
+    var L = A.LBY[o.lang], rg = "Day " + o.from + (o.to > o.from ? "~" + o.to : "");
     return '<div class="pt-s">' + rg + '</div><div class="pt-t">' + L.ko + '</div><div class="pt-k">' + sub + "</div>";
   }
   function row(n, a, b) { return '<div class="pq"><span class="pn">' + n + '.</span><div class="pb">' + a + (b || "") + "</div></div>"; }
@@ -66,7 +62,7 @@
       add((pre || "") + '<div class="pw">' + T(q.q, lang) + '</div><div class="po">' + od.map(function (i, k) { return '<div><span class="pi">' + CIRC[k] + "</span>" + T(q.o[i], lang) + "</div>"; }).join("") + "</div>",
         "<b>" + CIRC[od.indexOf(q.a)] + "</b> " + T(q.o[q.a], lang, F) + (q.k ? '<div class="pk">' + K(q.k, lang) + "</div>" : "") + '<div class="pe">' + K(q.e || "", lang, lang === "ja" ? 1 : 0) + "</div>");
     }
-    var gs = shuf(g.gram, r).slice(0, o.ns);
+    var gs = shuf(g.gram, r).slice(0, o.ng);
     if (gs.length) { sec("알맞은 것을 고르시오."); gs.forEach(function (q) { mc(q); }); }
     if (o.nr) shuf(g.read, r).slice(0, o.nr).forEach(function (p) {
       sec("다음 글을 읽고 물음에 답하시오.");
@@ -213,27 +209,27 @@
 
   function view(lang) {
     if (!document.getElementById("pcss")) { var st = document.createElement("style"); st.id = "pcss"; st.textContent = CSS; document.head.appendChild(st); }
-    var L = A.LBY[lang], c = A.courseOf(lang), ds = A.days(lang), app = document.getElementById("app");
-    var nb = c && A.bNext(lang), o = Object.assign({ kind: "test", src: c ? "b" : "d", nw: 20, ns: 10, nr: 1 }, A.load("fl_print_" + lang, {}), { lang: lang, code: newCode(), face: "q" });
-    if (!o.from) { o.from = 1; o.to = o.src === "b" && nb ? Math.max(1, nb.no - 1) : 1; }
-    function list() { return o.src === "b" ? c.lessons.map(function (l) { return [l.no, l.no + "과 " + l.t]; }) : ds.map(function (d) { return [d.day, "Day " + d.day]; }); }
+    var L = A.LBY[lang], ds = A.days(lang), app = document.getElementById("app");
+    var hasSay = ds.some(function (d) { return d.say; }), o = Object.assign({ kind: "test", nw: 20, ns: 5, ng: 5, nr: 1 }, A.load("fl_print_" + lang, {}), { lang: lang, code: newCode(), face: "q" });
+    if (o.src) { delete o.src; o.from = 0; }   // 예전에 저장한 기초/회화 구분
+    if (!o.from) o.from = o.to = 1;
+    function list() { return ds.map(function (d) { return [d.day, "Day " + d.day]; }); }
     function sel(id, items, v) { return '<select id="' + id + '">' + items.map(function (x) { return '<option value="' + x[0] + '"' + (x[0] === v ? " selected" : "") + ">" + esc(x[1]) + "</option>"; }).join("") + "</select>"; }
     function seg(id, items, v) { return '<div class="seg" id="' + id + '">' + items.map(function (x) { return '<button type="button" data-v="' + x[0] + '" aria-pressed="' + (x[0] === v) + '">' + x[1] + "</button>"; }).join("") + "</div>"; }
     function nums(a) { return a.map(function (x) { return [x, x ? x + "개" : "없음"]; }); }
     var blocks;
     function draw() {
       var it = list(), max = it[it.length - 1][0]; o.from = Math.min(o.from, max); o.to = Math.min(Math.max(o.to, o.from), max);
-      app.innerHTML = '<nav class="crumb"><a href="#/">처음</a> / <a href="#/' + lang + '">' + esc(L.ko) + '</a> / <span>인쇄물</span></nav><section class="hero small"><h1>인쇄물 만들기</h1></section><div class="pform">' +
+      app.innerHTML = '<header class="slab sub-h"><nav class="crumb"><a href="#/">처음</a> / <a href="#/' + lang + '">' + esc(L.ko) + '</a></nav><h1>인쇄물 만들기</h1></header><div class="pform">' +
         "<span>종류</span>" + seg("pKind", Object.keys(KIND).map(function (k) { return [k, KIND[k]]; }), o.kind) +
-        (c ? "<span>과정</span>" + seg("pSrc", [["b", "기초"], ["d", "회화"]], o.src) : "") +
         "<span>범위</span><div>" + sel("pFrom", it, o.from) + "부터 " + sel("pTo", it, o.to) + "까지</div>" +
-        (o.kind === "test" ? "<span>단어</span><div>" + sel("pNw", nums([0, 10, 20, 30, 50]), o.nw) + "</div><span>" + (o.src === "b" ? "문장" : "문법") + "</span><div>" + sel("pNs", nums([0, 5, 10, 20]), o.ns) + "</div>" + (o.src === "d" ? "<span>독해</span><div>" + sel("pNr", nums([0, 1, 2]), o.nr) + "</div>" : "") +
+        (o.kind === "test" ? "<span>단어</span><div>" + sel("pNw", nums([0, 10, 20, 30, 50]), o.nw) + "</div>" + (hasSay ? "<span>문장</span><div>" + sel("pNs", nums([0, 5, 10, 20]), o.ns) + "</div>" : "") + "<span>문법</span><div>" + sel("pNg", nums([0, 5, 10, 20]), o.ng) + "</div><span>독해</span><div>" + sel("pNr", nums([0, 1, 2]), o.nr) + "</div>" +
           '<span>판</span><div><input id="pCode" value="' + o.code + '" size="5" maxlength="6" aria-label="판 번호"><button type="button" class="btn ghost sm" id="pNew">새로 뽑기</button></div>' : "") + "</div>" +
         '<div class="row-actions">' + (o.kind === "test" ? '<button type="button" class="btn" data-pdf="q">문제지 PDF</button><button type="button" class="btn" data-pdf="a">답지 PDF</button>' : '<button type="button" class="btn" data-pdf="q">PDF 받기</button>') + '<button type="button" class="btn ghost" id="pPrint">인쇄</button></div><p class="hint" id="pMsg" role="status"></p>' +
         (o.kind === "test" ? seg("pFace", [["q", "문제지"], ["a", "답지"]], o.face) : "") + '<div class="pview"><div class="pscale" id="pPages"></div></div>';
       function on(id, k, num) { var e = document.getElementById(id); if (e) e.onchange = function () { o[k] = num ? +e.value : e.value.toUpperCase(); if (k === "from" && o.to < o.from) o.to = o.from; keep(); draw(); }; }
-      on("pFrom", "from", 1); on("pTo", "to", 1); on("pNw", "nw", 1); on("pNs", "ns", 1); on("pNr", "nr", 1); on("pCode", "code");
-      [["pKind", "kind"], ["pSrc", "src"], ["pFace", "face"]].forEach(function (x) { var e = document.getElementById(x[0]); if (e) e.onclick = function (ev) { var b = ev.target.closest("[data-v]"); if (!b) return; o[x[1]] = b.getAttribute("data-v"); if (x[1] === "src") { o.from = 1; o.to = 1; } keep(); draw(); }; });
+      on("pFrom", "from", 1); on("pTo", "to", 1); on("pNw", "nw", 1); on("pNs", "ns", 1); on("pNg", "ng", 1); on("pNr", "nr", 1); on("pCode", "code");
+      [["pKind", "kind"], ["pFace", "face"]].forEach(function (x) { var e = document.getElementById(x[0]); if (e) e.onclick = function (ev) { var b = ev.target.closest("[data-v]"); if (!b) return; o[x[1]] = b.getAttribute("data-v"); keep(); draw(); }; });
       var nw = document.getElementById("pNew"); if (nw) nw.onclick = function () { o.code = newCode(); draw(); };
       blocks = o.kind === "test" ? buildTest(o) : { q: (o.kind === "list" ? buildList : buildWrite)(o) };
       render(document.getElementById("pPages"), o.face);
@@ -241,9 +237,9 @@
       document.getElementById("pPrint").onclick = function () { fontsIn().then(function () { var d = document.createElement("div"); d.id = "pprint"; document.body.appendChild(d); render(d, o.kind === "test" ? o.face : "q"); window.onafterprint = function () { d.remove(); window.onafterprint = null; }; window.print(); }); };
       fit(); fontsIn().then(function () { var e = document.getElementById("pPages"); if (e) { render(e, o.face); fit(); } });   // 글꼴을 받으면 줄 나눔이 달라질 수 있다
     }
-    function keep() { A.save("fl_print_" + lang, { kind: o.kind, src: o.src, from: o.from, to: o.to, nw: o.nw, ns: o.ns, nr: o.nr }); }
+    function keep() { A.save("fl_print_" + lang, { kind: o.kind, from: o.from, to: o.to, nw: o.nw, ns: o.ns, ng: o.ng, nr: o.nr }); }
     function fontsIn() { var t = document.getElementById("pPages").textContent; return Promise.all(["KR", "SC", "JP", ""].reduce(function (a, f) { return a.concat([400, 700].map(function (w) { return document.fonts.load(w + ' 12px "Noto Sans' + (f ? " " + f : "") + '"', t).catch(function () {}); })); }, [])); }
-    function name(f) { return L.ko + " " + (o.src === "b" ? "기초 " + o.from + (o.to > o.from ? "-" + o.to : "") + "과 " : "Day " + o.from + (o.to > o.from ? "-" + o.to : "") + " ") + (o.kind === "test" ? (f === "a" ? "답지" : "문제지") + " " + o.code : KIND[o.kind]); }
+    function name(f) { return L.ko + " " + ("Day " + o.from + (o.to > o.from ? "-" + o.to : "") + " ") + (o.kind === "test" ? (f === "a" ? "답지" : "문제지") + " " + o.code : KIND[o.kind]); }
     function render(el, f) {
       if (o.kind !== "test") f = "q";
       layout(el, blocks[f].length ? blocks[f] : [{ h: "넣을 내용이 없습니다." }], head(o, o.kind === "test" ? (f === "a" ? "답지" : "문제지") : KIND[o.kind]), L.ko + " " + (o.kind === "test" ? (f === "a" ? "답지" : "문제지") + "　판 " + o.code : KIND[o.kind]));
